@@ -1,0 +1,44 @@
+name: listen_music_app
+description: "SoundWave - Ứng dụng nghe nhạc đa nền tảng Việt Nam & Quốc tế với Lo-fi Studio, Smart Search và Dynamic UI."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State Management
+  flutter_riverpod: ^2.6.1
+
+  # Audio Engine & Background Playback
+  just_audio: ^0.10.5
+  audio_service: ^0.18.17
+  audio_session: ^0.2.3
+  rxdart: ^0.28.0
+
+  # Navigation
+  go_router: ^17.0.1
+
+  # Dynamic UI & Visuals
+  palette_generator: ^0.3.3+7
+  cached_network_image: ^3.4.1
+
+  # Networking & Local Storage
+  dio: ^5.9.2
+  shared_preferences: ^2.5.4
+
+  # Sharing & File Export (Lyric Card)
+  share_plus: ^10.1.4
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

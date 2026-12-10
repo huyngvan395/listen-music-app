@@ -1,0 +1,124 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../data/music_repository.dart';
+import '../models/playlist.dart';
+import '../models/track.dart';
+import 'app_audio_handler.dart';
+
+final audioHandlerProvider = Provider<AppAudioHandler>((ref) {
+  throw UnimplementedError('AppAudioHandler must be overridden in main()');
+});
+
+final currentTrackProvider = StreamProvider<Track?>((ref) {
+  return ref.watch(audioHandlerProvider).currentTrackStream;
+});
+
+final isPlayingProvider = StreamProvider<bool>((ref) {
+  return ref.watch(audioHandlerProvider).playingStream;
+});
+
+final positionDataProvider = StreamProvider<PositionData>((ref) {
+  return ref.watch(audioHandlerProvider).positionDataStream;
+});
+
+final queueTracksProvider = StreamProvider<List<Track>>((ref) {
+  return ref.watch(audioHandlerProvider).queueTracksStream;
+});
+
+final shuffleEnabledProvider = StreamProvider<bool>((ref) {
+  return ref.watch(audioHandlerProvider).shuffleStream;
+});
+
+final loopModeProvider = StreamProvider<AppLoopMode>((ref) {
+  return ref.watch(audioHandlerProvider).loopModeStream;
+});
+
+final playbackSpeedProvider = StreamProvider<double>((ref) {
+  return ref.watch(audioHandlerProvider).speedStream;
+});
+
+final sleepTimerProvider = StreamProvider<SleepTimerState>((ref) {
+  return ref.watch(audioHandlerProvider).sleepTimerStream;
+});
+
+/// Danh sách toàn bộ bài hát (AsyncNotifier theo yêu cầu tech stack)
+class CatalogNotifier extends AsyncNotifier<List<Track>> {
+  @override
+  Future<List<Track>> build() async {
+    return ref.watch(musicRepositoryProvider).getAllTracks();
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(
+      () => ref.read(musicRepositoryProvider).getAllTracks(forceRefresh: true),
+    );
+  }
+}
+
+final catalogProvider = AsyncNotifierProvider<CatalogNotifier, List<Track>>(
+  CatalogNotifier.new,
+);
+
+/// Quản lý bài hát yêu thích
+class FavoritesNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    return ref.watch(musicRepositoryProvider).getFavoriteIds();
+  }
+
+  Future<void> toggle(String trackId) async {
+    state = await ref.read(musicRepositoryProvider).toggleFavorite(trackId);
+  }
+}
+
+final favoritesProvider = NotifierProvider<FavoritesNotifier, Set<String>>(
+  FavoritesNotifier.new,
+);
+
+/// Quản lý lịch sử nghe gần đây
+class RecentTracksNotifier extends Notifier<List<String>> {
+  @override
+  List<String> build() {
+    return ref.watch(musicRepositoryProvider).getRecentTrackIds();
+  }
+
+  Future<void> recordPlay(String trackId) async {
+    state = await ref.read(musicRepositoryProvider).addRecentTrack(trackId);
+  }
+}
+
+final recentTracksProvider = NotifierProvider<RecentTracksNotifier, List<String>>(
+  RecentTracksNotifier.new,
+);
+
+/// Quản lý danh sách Playlist (Mặc định + Người dùng tạo)
+class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
+  @override
+  Future<List<Playlist>> build() async {
+    return ref.watch(musicRepositoryProvider).getAllPlaylists();
+  }
+
+  Future<void> createPlaylist(String name, {String description = ''}) async {
+    await ref
+        .read(musicRepositoryProvider)
+        .createPlaylist(name, description: description);
+    state = await AsyncValue.guard(
+      () => ref.read(musicRepositoryProvider).getAllPlaylists(),
+    );
+  }
+
+  Future<void> addTrack(String playlistId, String trackId) async {
+    await ref
+        .read(musicRepositoryProvider)
+        .addTrackToPlaylist(playlistId, trackId);
+    state = await AsyncValue.guard(
+      () => ref.read(musicRepositoryProvider).getAllPlaylists(),
+    );
+  }
+}
+
+final playlistsProvider =
+    AsyncNotifierProvider<PlaylistsNotifier, List<Playlist>>(
+  PlaylistsNotifier.new,
+);

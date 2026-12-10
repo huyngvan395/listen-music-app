@@ -1,0 +1,160 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/audio/player_providers.dart';
+import '../../../core/theme/dynamic_palette_provider.dart';
+import '../../../core/widgets/glass_container.dart';
+import 'full_player_screen.dart';
+
+class MiniPlayerWidget extends ConsumerWidget {
+  const MiniPlayerWidget({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final track = ref.watch(currentTrackProvider).valueOrNull;
+    if (track == null) return const SizedBox.shrink();
+
+    final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
+    final posData = ref.watch(positionDataProvider).valueOrNull;
+    final palette =
+        ref.watch(dynamicPaletteProvider).valueOrNull ??
+        DynamicPaletteColors.fallback;
+
+    final progress = (posData != null && posData.duration.inMilliseconds > 0)
+        ? (posData.position.inMilliseconds / posData.duration.inMilliseconds)
+            .clamp(0.0, 1.0)
+        : 0.0;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+      child: GestureDetector(
+        onTap: () => openFullPlayer(context),
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -200) {
+            openFullPlayer(context);
+          }
+        },
+        child: GlassContainer(
+          tintColor: palette.secondary,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: palette.primary.withValues(alpha: 0.35),
+            width: 1,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: CachedNetworkImage(
+                        imageUrl: track.coverUrl,
+                        width: 44,
+                        height: 44,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            track.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.white.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        isPlaying
+                            ? Icons.pause_circle_filled
+                            : Icons.play_circle_filled,
+                        color: Colors.white,
+                        size: 34,
+                      ),
+                      onPressed: () {
+                        final handler = ref.read(audioHandlerProvider);
+                        if (isPlaying) {
+                          handler.pause();
+                        } else {
+                          handler.play();
+                        }
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.skip_next_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                      onPressed: () =>
+                          ref.read(audioHandlerProvider).skipToNext(),
+                    ),
+                  ],
+                ),
+              ),
+              ClipRRect(
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(16),
+                ),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 2.5,
+                  backgroundColor: Colors.white.withValues(alpha: 0.12),
+                  valueColor: AlwaysStoppedAnimation<Color>(palette.primary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static void openFullPlayer(BuildContext context) {
+    Navigator.of(context, rootNavigator: true).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 340),
+        reverseTransitionDuration: const Duration(milliseconds: 280),
+        pageBuilder: (_, _, _) => const FullPlayerScreen(),
+        transitionsBuilder: (_, animation, _, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 1),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
+}
