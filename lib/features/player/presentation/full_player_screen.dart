@@ -81,7 +81,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final sleepTimer =
         ref.watch(sleepTimerProvider).valueOrNull ?? const SleepTimerState();
     final isFavorite = ref.watch(favoritesProvider).contains(track.id);
-    final lyrics = LrcParser.parse(track.lrcLyrics);
+    final fetchedLrc = ref.watch(currentTrackLyricsProvider(track)).valueOrNull;
+    final lyrics = LrcParser.parse(fetchedLrc ?? track.lrcLyrics);
 
     final activeLyricIdx = LrcParser.activeIndexAt(lyrics, posData.position);
     if (_showLyrics && activeLyricIdx >= 0) {

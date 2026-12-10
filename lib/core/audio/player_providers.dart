@@ -60,6 +60,18 @@ final catalogProvider = AsyncNotifierProvider<CatalogNotifier, List<Track>>(
   CatalogNotifier.new,
 );
 
+/// BXH nhạc thịnh hành theo mã quốc gia ('vn', 'us', 'kr', 'jp', 'gb')
+final countryChartProvider =
+    FutureProvider.family<List<Track>, String>((ref, countryCode) async {
+  return ref.watch(musicRepositoryProvider).getCountryChart(countryCode);
+});
+
+/// Tự động tải lời bài hát đồng bộ (.lrc) cho bài hát đang phát
+final currentTrackLyricsProvider =
+    FutureProvider.family<String?, Track>((ref, track) async {
+  return ref.watch(musicRepositoryProvider).fetchLyricsForTrack(track);
+});
+
 /// Quản lý bài hát yêu thích
 class FavoritesNotifier extends Notifier<Set<String>> {
   @override
