@@ -43,6 +43,8 @@ class Track {
   final bool isTrendingGlobal;
   final bool isViralSocial;
   final String? lofiCategory;
+  final String countryCode;
+  final String source;
 
   const Track({
     required this.id,
@@ -60,6 +62,8 @@ class Track {
     this.isTrendingGlobal = false,
     this.isViralSocial = false,
     this.lofiCategory,
+    this.countryCode = 'GLOBAL',
+    this.source = 'Audius',
   });
 
   Track copyWith({
@@ -78,6 +82,8 @@ class Track {
     bool? isTrendingGlobal,
     bool? isViralSocial,
     String? lofiCategory,
+    String? countryCode,
+    String? source,
   }) {
     return Track(
       id: id ?? this.id,
@@ -95,6 +101,8 @@ class Track {
       isTrendingGlobal: isTrendingGlobal ?? this.isTrendingGlobal,
       isViralSocial: isViralSocial ?? this.isViralSocial,
       lofiCategory: lofiCategory ?? this.lofiCategory,
+      countryCode: countryCode ?? this.countryCode,
+      source: source ?? this.source,
     );
   }
 
@@ -115,6 +123,8 @@ class Track {
       'isTrendingGlobal': isTrendingGlobal,
       'isViralSocial': isViralSocial,
       'lofiCategory': lofiCategory,
+      'countryCode': countryCode,
+      'source': source,
     };
   }
 
@@ -145,6 +155,8 @@ class Track {
       isTrendingGlobal: json['isTrendingGlobal'] as bool? ?? false,
       isViralSocial: json['isViralSocial'] as bool? ?? false,
       lofiCategory: json['lofiCategory'] as String?,
+      countryCode: json['countryCode'] as String? ?? 'GLOBAL',
+      source: json['source'] as String? ?? 'Audius',
     );
   }
 

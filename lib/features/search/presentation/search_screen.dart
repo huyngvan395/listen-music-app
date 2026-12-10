@@ -95,7 +95,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               onSubmitted: _commitQuery,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: 'Tìm bài hát, nghệ sĩ (VD: son tung, chay ngay di)...',
+                hintText: 'Tìm bất kỳ bài hát, nghệ sĩ nào (VD: son tung, APT, Taylor Swift)...',
                 hintStyle: const TextStyle(color: Colors.white54, fontSize: 14),
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: hasQuery

@@ -7,6 +7,7 @@ import '../models/playlist.dart';
 import '../models/track.dart';
 import '../utils/vietnamese_normalizer.dart';
 import 'curated_catalog.dart';
+import 'remote_music_service.dart';
 
 class SmartSearchResult {
   final Track? topTrack;
@@ -26,7 +27,7 @@ class SmartSearchResult {
 }
 
 class MusicRepository {
-  final Dio _dio;
+  final RemoteMusicService _remote;
   final SharedPreferences _prefs;
 
   static const _favKey = 'soundwave_favorites_v1';
@@ -34,82 +35,78 @@ class MusicRepository {
   static const _historyKey = 'soundwave_search_history_v1';
   static const _recentKey = 'soundwave_recent_tracks_v1';
 
-  List<Track> _audiusCache = [];
+  List<Track> _liveCatalogCache = [];
+  final Map<String, List<Track>> _countryCache = {};
 
   MusicRepository({
     required Dio dio,
     required SharedPreferences prefs,
-  })  : _dio = dio,
+  })  : _remote = RemoteMusicService(dio),
         _prefs = prefs;
 
-  /// Kết hợp kho nhạc Curated (luôn sẵn sàng) và Audius API (mở rộng kho nhạc Quốc tế).
+  /// Fetch toàn bộ nhạc THẬT thịnh hành & theo từng quốc gia (VN, US, KR, JP, GB, Global).
+  /// Chỉ fallback về CuratedCatalog nếu thiết bị hoàn toàn mất mạng.
   Future<List<Track>> getAllTracks({bool forceRefresh = false}) async {
-    if (_audiusCache.isEmpty || forceRefresh) {
-      await _fetchAudiusTrending();
+    if (_liveCatalogCache.isNotEmpty && !forceRefresh) {
+      return _liveCatalogCache;
     }
-    final combined = <Track>[...CuratedCatalog.tracks, ..._audiusCache];
-    return combined;
-  }
 
-  Future<void> _fetchAudiusTrending() async {
-    try {
-      final response = await _dio.get<Map<String, dynamic>>(
-        'https://discoveryprovider.audius.co/v1/tracks/trending',
-        queryParameters: {'app_name': 'SoundWaveFlutter', 'limit': 12},
-      );
-      final data = response.data?['data'] as List<dynamic>?;
-      if (data == null) return;
+    final results = await Future.wait([
+      _remote.fetchCountryTopTracks('vn', limit: 25),
+      _remote.fetchCountryTopTracks('us', limit: 20),
+      _remote.fetchCountryTopTracks('kr', limit: 20),
+      _remote.fetchCountryTopTracks('jp', limit: 15),
+      _remote.fetchCountryTopTracks('gb', limit: 15),
+      _remote.fetchAudiusTrending(limit: 20),
+      _remote.fetchAudiusTrending(genre: 'Lo-Fi', limit: 15),
+      _remote.fetchDeezerGlobalChart(limit: 20),
+    ]);
 
-      final parsed = <Track>[];
-      for (final item in data) {
-        if (item is! Map<String, dynamic>) continue;
-        final id = item['id']?.toString();
-        final title = item['title']?.toString();
-        final user = item['user'] as Map<String, dynamic>?;
-        final artist = user?['name']?.toString() ?? 'Audius Artist';
-        final artwork = item['artwork'] as Map<String, dynamic>?;
-        final coverUrl = artwork?['480x480']?.toString() ??
-            artwork?['150x150']?.toString() ??
-            'https://picsum.photos/seed/$id/500/500';
-        final durationSec = (item['duration'] as num?)?.toInt() ?? 180;
+    _countryCache['vn'] = results[0];
+    _countryCache['us'] = results[1];
+    _countryCache['kr'] = results[2];
+    _countryCache['jp'] = results[3];
+    _countryCache['gb'] = results[4];
 
-        if (id != null && title != null) {
-          parsed.add(
-            Track(
-              id: 'audius_$id',
-              title: title,
-              artist: artist,
-              album: 'Audius Discovery',
-              coverUrl: coverUrl,
-              audioUrl:
-                  'https://discoveryprovider.audius.co/v1/tracks/$id/stream?app_name=SoundWaveFlutter',
-              duration: Duration(seconds: durationSec),
-              genre: _mapGenre(item['genre']?.toString()),
-              moods: const [MoodType.happy, MoodType.focus],
-              playCount: (item['play_count'] as num?)?.toInt() ?? 50000,
-              isTrendingGlobal: true,
-            ),
-          );
+    final combined = <Track>[];
+    final seenIds = <String>{};
+    for (final list in results) {
+      for (final track in list) {
+        if (seenIds.add(track.id)) {
+          combined.add(track);
         }
       }
-      _audiusCache = parsed;
-    } catch (_) {
-      // Giữ nguyên Curated Catalog nếu thiết bị đang ngoại tuyến hoặc API bận
     }
+
+    if (combined.isNotEmpty) {
+      _liveCatalogCache = combined;
+      return _liveCatalogCache;
+    }
+
+    // Fallback ngoại tuyến
+    return CuratedCatalog.tracks;
   }
 
-  MusicGenre _mapGenre(String? raw) {
-    final g = (raw ?? '').toLowerCase();
-    if (g.contains('electronic') || g.contains('edm') || g.contains('house')) {
-      return MusicGenre.edm;
+  /// Lấy BXH theo mã quốc gia ('vn', 'us', 'kr', 'jp', 'gb').
+  Future<List<Track>> getCountryChart(
+    String countryCode, {
+    bool forceRefresh = false,
+  }) async {
+    final code = countryCode.toLowerCase();
+    if (!forceRefresh && (_countryCache[code]?.isNotEmpty ?? false)) {
+      return _countryCache[code]!;
     }
-    if (g.contains('hip-hop') || g.contains('rap')) return MusicGenre.rapHipHop;
-    if (g.contains('lo-fi') || g.contains('ambient')) return MusicGenre.lofi;
-    if (g.contains('indie') || g.contains('alternative')) return MusicGenre.indie;
-    return MusicGenre.usUk;
+    final tracks = await _remote.fetchCountryTopTracks(code, limit: 25);
+    if (tracks.isNotEmpty) {
+      _countryCache[code] = tracks;
+      return tracks;
+    }
+    return const [];
   }
 
   Future<List<Track>> getTrendingVn() async {
+    final vn = await getCountryChart('vn');
+    if (vn.isNotEmpty) return vn;
     final all = await getAllTracks();
     return all.where((t) => t.isTrendingVn).toList();
   }
@@ -131,10 +128,10 @@ class MusicRepository {
 
   Future<List<Track>> getLofiTracks({String? category}) async {
     final all = await getAllTracks();
-    return all
-        .where((t) =>
-            t.genre == MusicGenre.lofi &&
-            (category == null || t.lofiCategory == category))
+    final lofi = all.where((t) => t.genre == MusicGenre.lofi).toList();
+    if (lofi.isNotEmpty) return lofi;
+    return CuratedCatalog.tracks
+        .where((t) => t.genre == MusicGenre.lofi)
         .toList();
   }
 
@@ -142,24 +139,64 @@ class MusicRepository {
     final all = await getAllTracks();
     final matched = all.where((t) => t.moods.contains(mood)).toList();
     if (matched.isNotEmpty) return matched;
-    return all.take(8).toList();
+    return all.take(10).toList();
   }
 
-  /// Tìm kiếm thông minh: hỗ trợ tiếng Việt không dấu & chịu lỗi gõ nhẹ.
+  Future<String?> fetchLyricsForTrack(Track track) async {
+    if (track.lrcLyrics != null && track.lrcLyrics!.trim().isNotEmpty) {
+      return track.lrcLyrics;
+    }
+    return _remote.fetchSyncedLyrics(track.title, track.artist);
+  }
+
+  /// Tìm kiếm BẤT KỲ bài hát nào theo thời gian thực từ iTunes, Audius & Deezer,
+  /// kết hợp xếp hạng thông minh hỗ trợ tiếng Việt không dấu & chịu lỗi gõ nhẹ.
   Future<SmartSearchResult> smartSearch(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const SmartSearchResult();
 
-    final allTracks = await getAllTracks();
-    final scoredTracks = <({Track track, double score})>[];
+    // 1. Gọi API tìm kiếm trực tuyến song song (cả bản gốc & bản chuẩn hóa không dấu nếu khác)
+    final normalized = VietnameseNormalizer.normalize(trimmed);
+    final remoteFuture = _remote.searchAnySong(trimmed);
+    final normalizedFuture = (normalized.isNotEmpty && normalized != trimmed.toLowerCase())
+        ? _remote.searchAnySong(normalized)
+        : Future.value(<Track>[]);
 
-    for (final track in allTracks) {
+    final localTracks = _liveCatalogCache.isNotEmpty
+        ? _liveCatalogCache
+        : CuratedCatalog.tracks;
+
+    final fetched = await Future.wait([remoteFuture, normalizedFuture]);
+    final mergedPool = <Track>[...fetched[0], ...fetched[1], ...localTracks];
+
+    // Khử trùng lặp theo id hoặc title+artist
+    final deduped = <Track>[];
+    final seen = <String>{};
+    for (final t in mergedPool) {
+      final key =
+          '${VietnameseNormalizer.normalize(t.title)}__${VietnameseNormalizer.normalize(t.artist)}';
+      if (seen.add(key)) {
+        deduped.add(t);
+      }
+    }
+
+    // Chấm điểm mức độ liên quan (ưu tiên kết quả khớp tiếng Việt không dấu & API)
+    final scoredTracks = <({Track track, double score})>[];
+    for (final track in deduped) {
       final titleScore = VietnameseNormalizer.matchScore(trimmed, track.title);
       final artistScore = VietnameseNormalizer.matchScore(trimmed, track.artist);
-      final combinedScore =
-          VietnameseNormalizer.matchScore(trimmed, '${track.artist} ${track.title}');
-      final best = [titleScore, artistScore, combinedScore]
+      final combinedScore = VietnameseNormalizer.matchScore(
+        trimmed,
+        '${track.artist} ${track.title}',
+      );
+      var best = [titleScore, artistScore, combinedScore]
           .reduce((a, b) => a > b ? a : b);
+
+      // Giữ lại các kết quả trả về trực tiếp từ API tìm kiếm dù tên có ký tự đặc biệt
+      final isFromRemoteSearch = fetched[0].contains(track) || fetched[1].contains(track);
+      if (isFromRemoteSearch && best < 0.4) {
+        best = 0.45;
+      }
 
       if (best >= 0.35) {
         scoredTracks.add((track: track, score: best));
@@ -169,15 +206,11 @@ class MusicRepository {
     scoredTracks.sort((a, b) => b.score.compareTo(a.score));
     final matchedTracks = scoredTracks.map((e) => e.track).toList();
 
-    // Lọc nghệ sĩ khớp
     final artistSet = <String>{};
-    for (final t in allTracks) {
-      if (VietnameseNormalizer.matchScore(trimmed, t.artist) >= 0.45) {
-        artistSet.add(t.artist);
-      }
+    for (final t in matchedTracks) {
+      artistSet.add(t.artist);
     }
 
-    // Lọc playlist khớp
     final allPlaylists = await getAllPlaylists();
     final matchedPlaylists = allPlaylists
         .where(
@@ -190,7 +223,7 @@ class MusicRepository {
     return SmartSearchResult(
       topTrack: matchedTracks.isNotEmpty ? matchedTracks.first : null,
       tracks: matchedTracks,
-      artists: artistSet.toList(),
+      artists: artistSet.take(10).toList(),
       playlists: matchedPlaylists,
     );
   }
@@ -324,8 +357,8 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
 final dioProvider = Provider<Dio>((ref) {
   return Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 8),
+      connectTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 12),
     ),
   );
 });

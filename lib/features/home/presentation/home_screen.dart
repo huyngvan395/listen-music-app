@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio/player_providers.dart';
+import '../../../core/data/remote_music_service.dart';
 import '../../../core/models/track.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/dynamic_palette_provider.dart';
@@ -18,6 +19,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   MusicGenre? _selectedGenre;
+  String _selectedCountry = 'vn';
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +183,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         },
                       ),
                     ),
+                    const SizedBox(height: 22),
+
+                    // BXH Theo Quốc Gia (Dữ liệu thật từ Apple Music / iTunes RSS)
+                    const _SectionHeader(title: 'Bảng xếp hạng theo Quốc gia'),
+                    SizedBox(
+                      height: 44,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: RemoteMusicService.supportedCountries.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final c = RemoteMusicService.supportedCountries[idx];
+                          final selected = _selectedCountry == c.code;
+                          return ChoiceChip(
+                            label: Text('${c.flag} ${c.name}'),
+                            selected: selected,
+                            onSelected: (_) =>
+                                setState(() => _selectedCountry = c.code),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _CountryChartSection(countryCode: _selectedCountry),
                     const SizedBox(height: 22),
 
                     // Top Trending Việt Nam (Thẻ xếp hạng 1, 2, 3 nổi bật)
@@ -528,6 +555,77 @@ class _CompactAlbumCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CountryChartSection extends ConsumerWidget {
+  final String countryCode;
+
+  const _CountryChartSection({required this.countryCode});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chartAsync = ref.watch(countryChartProvider(countryCode));
+
+    return chartAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text(
+          'Không thể tải bảng xếp hạng quốc gia lúc này.',
+          style: TextStyle(color: Colors.white60),
+        ),
+      ),
+      data: (tracks) {
+        if (tracks.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Chưa có dữ liệu bảng xếp hạng cho quốc gia này.',
+              style: TextStyle(color: Colors.white60),
+            ),
+          );
+        }
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Top ${tracks.length} thịnh hành (${countryCode.toUpperCase()})',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () =>
+                        ref.read(audioHandlerProvider).setQueueAndPlay(tracks),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('Phát BXH'),
+                  ),
+                ],
+              ),
+            ),
+            ...tracks.take(5).toList().asMap().entries.map(
+                  (entry) => TrackTile(
+                    track: entry.value,
+                    rank: entry.key + 1,
+                    onTap: () => ref
+                        .read(audioHandlerProvider)
+                        .setQueueAndPlay(tracks, initialIndex: entry.key),
+                  ),
+                ),
+          ],
+        );
+      },
     );
   }
 }
