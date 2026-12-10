@@ -311,10 +311,9 @@ class RemoteMusicService {
 
         final artistsObj = item['artists'] as Map<String, dynamic>?;
         final primaryArtists = artistsObj?['primary'] as List<dynamic>? ?? [];
-        final artistName = primaryArtists.isNotEmpty
-            ? (primaryArtists.first as Map<String, dynamic>?)?['name']
-                    ?.toString() ??
-                'Unknown'
+        final firstArtist = primaryArtists.isNotEmpty ? primaryArtists.first : null;
+        final artistName = (firstArtist is Map && firstArtist['name'] != null)
+            ? firstArtist['name'].toString()
             : 'Unknown';
 
         final albumObj = item['album'] as Map<String, dynamic>?;
