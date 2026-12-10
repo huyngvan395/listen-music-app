@@ -41,11 +41,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.graphic_eq_rounded, color: AppTheme.primary, size: 28),
-              SizedBox(width: 8),
-              Text('SoundWave'),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.asset(
+                  'assets/logo/music-app-logo.png',
+                  width: 30,
+                  height: 30,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Text('SoundWave'),
             ],
           ),
           actions: [
