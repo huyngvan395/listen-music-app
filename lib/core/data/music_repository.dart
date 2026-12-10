@@ -7,6 +7,7 @@ import '../models/playlist.dart';
 import '../models/track.dart';
 import '../utils/vietnamese_normalizer.dart';
 import 'curated_catalog.dart';
+import 'full_audio_resolver.dart';
 import 'remote_music_service.dart';
 
 class SmartSearchResult {
@@ -149,7 +150,13 @@ class MusicRepository {
     return _remote.fetchSyncedLyrics(track.title, track.artist);
   }
 
-  Future<String?> resolveFullAudioUrl(Track track) {
+  Future<String?> resolveFullAudioUrl(Track track) async {
+    if (!track.isPreviewOnly) return track.audioUrl;
+    final ytUrl = await FullAudioResolver.instance.resolveFullAudioUrl(
+      track.title,
+      track.artist,
+    );
+    if (ytUrl != null && ytUrl.isNotEmpty) return ytUrl;
     return _remote.resolveFullAudioUrl(track);
   }
 

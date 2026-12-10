@@ -220,7 +220,20 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           playableUrl = fullUrl;
         }
       }
-      await _player.setAudioSource(AudioSource.uri(Uri.parse(playableUrl)));
+      final loadedDuration =
+          await _player.setAudioSource(AudioSource.uri(Uri.parse(playableUrl)));
+      if (loadedDuration != null &&
+          loadedDuration > Duration.zero &&
+          loadedDuration != track.duration) {
+        final updatedTrack = track.copyWith(duration: loadedDuration);
+        final updatedList = List<Track>.from(currentQueue);
+        if (index >= 0 && index < updatedList.length) {
+          updatedList[index] = updatedTrack;
+          _queueTracksSubject.add(updatedList);
+          queue.add(updatedList.map(_toMediaItem).toList());
+        }
+        mediaItem.add(_toMediaItem(updatedTrack));
+      }
       await _player.setSpeed(_speedSubject.value);
       await _player.play();
     } catch (_) {
