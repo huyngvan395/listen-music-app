@@ -46,6 +46,8 @@ class Track {
   final String countryCode;
   final String source;
 
+  bool get isPreviewOnly => source == 'iTunes' || source == 'Deezer';
+
   const Track({
     required this.id,
     required this.title,

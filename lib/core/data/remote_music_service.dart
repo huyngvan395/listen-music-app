@@ -26,6 +26,7 @@ class RemoteMusicService {
   final Dio _dio;
   String _audiusHost = 'https://discoveryprovider.audius.co';
   bool _audiusHostResolved = false;
+  final Map<String, String> _fullAudioCache = {};
 
   static const List<CountryChartInfo> supportedCountries = [
     CountryChartInfo(code: 'vn', name: 'Việt Nam', flag: '🇻🇳'),
@@ -189,15 +190,17 @@ class RemoteMusicService {
     }
   }
 
-  /// Tìm kiếm BẤT KỲ bài hát nào trên iTunes, Audius và Deezer song song.
+  /// Tìm kiếm BẤT KỲ bài hát nào trên Audius (trọn bài), JioSaavn (trọn bài),
+  /// iTunes và Deezer song song. Ưu tiên nguồn trọn bài lên đầu.
   Future<List<Track>> searchAnySong(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return [];
 
     final results = await Future.wait([
+      _searchAudius(trimmed, limit: 15),
+      _searchJioSaavn(trimmed, limit: 15),
       _searchItunes(trimmed, country: 'vn', limit: 15),
       _searchItunes(trimmed, country: 'us', limit: 15),
-      _searchAudius(trimmed, limit: 15),
       _searchDeezer(trimmed, limit: 15),
     ]);
 
@@ -214,6 +217,187 @@ class RemoteMusicService {
       }
     }
     return combined;
+  }
+
+  /// Tự động phân giải luồng âm thanh TRỌN BÀI (Full-length) cho các bài hát
+  /// từ BXH Quốc gia (iTunes / Deezer) qua Audius -> JioSaavn -> Piped Audio.
+  Future<String?> resolveFullAudioUrl(Track track) async {
+    if (!track.isPreviewOnly) return track.audioUrl;
+    if (_fullAudioCache.containsKey(track.id)) {
+      return _fullAudioCache[track.id];
+    }
+
+    final query = '${track.title} ${track.artist}';
+
+    // 1. Thử Audius (trọn bài miễn phí, ổn định nhất)
+    final audiusTracks = await _searchAudius(query, limit: 5);
+    for (final candidate in audiusTracks) {
+      if (candidate.duration.inSeconds >= 75 &&
+          _isLooseMatch(track.title, candidate.title)) {
+        _fullAudioCache[track.id] = candidate.audioUrl;
+        return candidate.audioUrl;
+      }
+    }
+
+    // 2. Thử JioSaavn Public API (trọn bài 320kbps MP4/M4A)
+    final saavnTracks = await _searchJioSaavn(query, limit: 5);
+    for (final candidate in saavnTracks) {
+      if (candidate.duration.inSeconds >= 75 &&
+          _isLooseMatch(track.title, candidate.title)) {
+        _fullAudioCache[track.id] = candidate.audioUrl;
+        return candidate.audioUrl;
+      }
+    }
+
+    // 3. Thử Piped Public Audio Instances (trọn bài audio-only stream)
+    final pipedUrl = await _resolveViaPiped('$query official audio');
+    if (pipedUrl != null && pipedUrl.isNotEmpty) {
+      _fullAudioCache[track.id] = pipedUrl;
+      return pipedUrl;
+    }
+
+    return null;
+  }
+
+  bool _isLooseMatch(String a, String b) {
+    final na = a.toLowerCase().replaceAll(RegExp(r'[^\w\s]'), '').trim();
+    final nb = b.toLowerCase().replaceAll(RegExp(r'[^\w\s]'), '').trim();
+    if (na.isEmpty || nb.isEmpty) return false;
+    if (nb.contains(na) || na.contains(nb)) return true;
+    final wordsA = na.split(RegExp(r'\s+')).where((w) => w.length >= 2).toSet();
+    final wordsB = nb.split(RegExp(r'\s+')).where((w) => w.length >= 2).toSet();
+    if (wordsA.isEmpty || wordsB.isEmpty) return false;
+    final overlap = wordsA.intersection(wordsB).length;
+    return overlap >= (wordsA.length * 0.5).ceil();
+  }
+
+  Future<List<Track>> _searchJioSaavn(String query, {int limit = 10}) async {
+    try {
+      final res = await _dio.get<dynamic>(
+        'https://saavn.dev/api/search/songs',
+        queryParameters: {'query': query, 'limit': limit},
+      );
+      final map = _asMap(res.data);
+      final data = map?['data'] as Map<String, dynamic>?;
+      final results = data?['results'] as List<dynamic>?;
+      if (results == null) return [];
+
+      final tracks = <Track>[];
+      for (final item in results) {
+        if (item is! Map<String, dynamic>) continue;
+        final id = item['id']?.toString();
+        final name = item['name']?.toString();
+        final durationSec = (item['duration'] as num?)?.toInt() ?? 0;
+        if (id == null || name == null || durationSec < 45) continue;
+
+        final downloadUrls = item['downloadUrl'] as List<dynamic>? ?? [];
+        String audioUrl = '';
+        for (final d in downloadUrls.reversed) {
+          if (d is Map<String, dynamic> && d['url'] != null) {
+            audioUrl = d['url'].toString();
+            break;
+          }
+        }
+        if (audioUrl.isEmpty) continue;
+
+        final images = item['image'] as List<dynamic>? ?? [];
+        String coverUrl = '';
+        for (final img in images.reversed) {
+          if (img is Map<String, dynamic> && img['url'] != null) {
+            coverUrl = img['url'].toString();
+            break;
+          }
+        }
+
+        final artistsObj = item['artists'] as Map<String, dynamic>?;
+        final primaryArtists = artistsObj?['primary'] as List<dynamic>? ?? [];
+        final artistName = primaryArtists.isNotEmpty
+            ? (primaryArtists.first as Map<String, dynamic>?)?['name']
+                    ?.toString() ??
+                'Unknown'
+            : 'Unknown';
+
+        final albumObj = item['album'] as Map<String, dynamic>?;
+        final albumName = albumObj?['name']?.toString() ?? 'Single';
+
+        tracks.add(
+          Track(
+            id: 'saavn_$id',
+            title: name,
+            artist: artistName,
+            album: albumName,
+            coverUrl: coverUrl,
+            audioUrl: audioUrl,
+            duration: Duration(seconds: durationSec),
+            genre: _mapGenre(item['language']?.toString()),
+            moods: const [MoodType.happy],
+            playCount: (item['playCount'] as num?)?.toInt() ?? 50000,
+            countryCode: 'GLOBAL',
+            source: 'JioSaavn',
+          ),
+        );
+      }
+      return tracks;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<String?> _resolveViaPiped(String query) async {
+    const instances = [
+      'https://pipedapi.kavin.rocks',
+      'https://pipedapi.tokhmi.xyz',
+      'https://pipedapi.moomoo.me',
+    ];
+
+    for (final base in instances) {
+      try {
+        final searchRes = await _dio.get<dynamic>(
+          '$base/search',
+          queryParameters: {'q': query, 'filter': 'music_songs'},
+        );
+        final searchMap = _asMap(searchRes.data);
+        final items = searchMap?['items'] as List<dynamic>?;
+        if (items == null || items.isEmpty) continue;
+
+        String? videoId;
+        for (final item in items) {
+          if (item is! Map<String, dynamic>) continue;
+          final dur = (item['duration'] as num?)?.toInt() ?? 0;
+          final url = item['url']?.toString() ?? '';
+          if (dur >= 60 && dur <= 600 && url.contains('v=')) {
+            videoId = url.split('v=').last.split('&').first;
+            break;
+          }
+        }
+        if (videoId == null) continue;
+
+        final streamRes = await _dio.get<dynamic>('$base/streams/$videoId');
+        final streamMap = _asMap(streamRes.data);
+        final audioStreams = streamMap?['audioStreams'] as List<dynamic>?;
+        if (audioStreams == null || audioStreams.isEmpty) continue;
+
+        Map<String, dynamic>? bestStream;
+        int bestBitrate = -1;
+        for (final s in audioStreams) {
+          if (s is! Map<String, dynamic>) continue;
+          final bitrate = (s['bitrate'] as num?)?.toInt() ?? 0;
+          final mime = s['mimeType']?.toString() ?? '';
+          if (mime.contains('audio/mp4') || mime.contains('audio/webm')) {
+            if (bitrate > bestBitrate && s['url'] != null) {
+              bestBitrate = bitrate;
+              bestStream = s;
+            }
+          }
+        }
+        if (bestStream != null) {
+          return bestStream['url'].toString();
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
   }
 
   Future<List<Track>> _searchItunes(

@@ -24,6 +24,9 @@ Future<void> main() async {
   audioHandler.onTrackStarted = (track) {
     container.read(recentTracksProvider.notifier).recordPlay(track.id);
   };
+  audioHandler.resolveFullAudioUrl = (track) {
+    return container.read(musicRepositoryProvider).resolveFullAudioUrl(track);
+  };
 
   runApp(
     UncontrolledProviderScope(

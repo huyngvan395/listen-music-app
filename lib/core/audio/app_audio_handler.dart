@@ -51,6 +51,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   Timer? _sleepTimer;
   void Function(Track track)? onTrackStarted;
+  Future<String?> Function(Track track)? resolveFullAudioUrl;
 
   AppAudioHandler() {
     _init();
@@ -212,7 +213,14 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     onTrackStarted?.call(track);
 
     try {
-      await _player.setAudioSource(AudioSource.uri(Uri.parse(track.audioUrl)));
+      String playableUrl = track.audioUrl;
+      if (track.isPreviewOnly && resolveFullAudioUrl != null) {
+        final fullUrl = await resolveFullAudioUrl!(track);
+        if (fullUrl != null && fullUrl.isNotEmpty) {
+          playableUrl = fullUrl;
+        }
+      }
+      await _player.setAudioSource(AudioSource.uri(Uri.parse(playableUrl)));
       await _player.setSpeed(_speedSubject.value);
       await _player.play();
     } catch (_) {

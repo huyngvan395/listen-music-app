@@ -149,6 +149,10 @@ class MusicRepository {
     return _remote.fetchSyncedLyrics(track.title, track.artist);
   }
 
+  Future<String?> resolveFullAudioUrl(Track track) {
+    return _remote.resolveFullAudioUrl(track);
+  }
+
   /// Tìm kiếm BẤT KỲ bài hát nào theo thời gian thực từ iTunes, Audius & Deezer,
   /// kết hợp xếp hạng thông minh hỗ trợ tiếng Việt không dấu & chịu lỗi gõ nhẹ.
   Future<SmartSearchResult> smartSearch(String query) async {
