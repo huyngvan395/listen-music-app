@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/audio/app_audio_handler.dart';
 import '../../../core/audio/player_providers.dart';
 import '../../../core/theme/dynamic_palette_provider.dart';
 import '../../../core/widgets/glass_container.dart';
@@ -16,14 +17,19 @@ class MiniPlayerWidget extends ConsumerWidget {
     if (track == null) return const SizedBox.shrink();
 
     final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
+    final load =
+        ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
     final posData = ref.watch(positionDataProvider).valueOrNull;
     final palette =
         ref.watch(dynamicPaletteProvider).valueOrNull ??
         DynamicPaletteColors.fallback;
 
-    final progress = (posData != null && posData.duration.inMilliseconds > 0)
+    final progress =
+        (load == TrackLoadState.ready &&
+            posData != null &&
+            posData.duration.inMilliseconds > 0)
         ? (posData.position.inMilliseconds / posData.duration.inMilliseconds)
-            .clamp(0.0, 1.0)
+              .clamp(0.0, 1.0)
         : 0.0;
 
     return Padding(
@@ -46,7 +52,10 @@ class MiniPlayerWidget extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
                 child: Row(
                   children: [
                     ClipRRect(
@@ -56,6 +65,10 @@ class MiniPlayerWidget extends ConsumerWidget {
                         width: 44,
                         height: 44,
                         fit: BoxFit.cover,
+                        errorWidget: (_, _, _) => const SizedBox.square(
+                          dimension: 44,
+                          child: Icon(Icons.music_note_rounded),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -76,7 +89,7 @@ class MiniPlayerWidget extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            track.artist,
+                            load.message ?? track.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -88,6 +101,7 @@ class MiniPlayerWidget extends ConsumerWidget {
                       ),
                     ),
                     IconButton(
+                      tooltip: isPlaying ? 'Tạm dừng' : 'Phát',
                       icon: Icon(
                         isPlaying
                             ? Icons.pause_circle_filled
@@ -95,16 +109,19 @@ class MiniPlayerWidget extends ConsumerWidget {
                         color: Colors.white,
                         size: 34,
                       ),
-                      onPressed: () {
-                        final handler = ref.read(audioHandlerProvider);
-                        if (isPlaying) {
-                          handler.pause();
-                        } else {
-                          handler.play();
-                        }
-                      },
+                      onPressed: load == TrackLoadState.loading
+                          ? null
+                          : () {
+                              final handler = ref.read(audioHandlerProvider);
+                              if (isPlaying) {
+                                handler.pause();
+                              } else {
+                                handler.play();
+                              }
+                            },
                     ),
                     IconButton(
+                      tooltip: 'Bài tiếp theo',
                       icon: const Icon(
                         Icons.skip_next_rounded,
                         color: Colors.white,
@@ -121,7 +138,7 @@ class MiniPlayerWidget extends ConsumerWidget {
                   bottom: Radius.circular(16),
                 ),
                 child: LinearProgressIndicator(
-                  value: progress,
+                  value: load == TrackLoadState.loading ? null : progress,
                   minHeight: 2.5,
                   backgroundColor: Colors.white.withValues(alpha: 0.12),
                   valueColor: AlwaysStoppedAnimation<Color>(palette.primary),

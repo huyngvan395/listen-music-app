@@ -22,9 +22,12 @@ class TrackTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final currentTrack = ref.watch(currentTrackProvider).valueOrNull;
-    final isCurrent = currentTrack?.id == track.id;
-    final isFavorite = ref.watch(favoritesProvider).contains(track.id);
+    final isCurrent = ref.watch(
+      currentTrackProvider.select((value) => value.valueOrNull?.id == track.id),
+    );
+    final isFavorite = ref.watch(
+      favoritesProvider.select((ids) => ids.contains(track.id)),
+    );
 
     return ListTile(
       onTap: onTap,
@@ -87,7 +90,8 @@ class TrackTile extends ConsumerWidget {
           color: Colors.white.withValues(alpha: 0.65),
         ),
       ),
-      trailing: trailing ??
+      trailing:
+          trailing ??
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -98,11 +102,15 @@ class TrackTile extends ConsumerWidget {
                   size: 20,
                 ),
                 onPressed: () {
-                  ref.read(favoritesProvider.notifier).toggle(track.id);
+                  ref.read(favoritesProvider.notifier).toggle(track);
                 },
               ),
               PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert, color: Colors.white54, size: 20),
+                icon: const Icon(
+                  Icons.more_vert,
+                  color: Colors.white54,
+                  size: 20,
+                ),
                 color: AppTheme.surfaceElevated,
                 onSelected: (value) async {
                   if (value == 'queue') {
@@ -110,7 +118,9 @@ class TrackTile extends ConsumerWidget {
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text('Đã thêm "${track.title}" vào hàng đợi'),
+                          content: Text(
+                            'Đã thêm "${track.title}" vào hàng đợi',
+                          ),
                           duration: const Duration(seconds: 2),
                         ),
                       );
@@ -202,13 +212,11 @@ class TrackTile extends ConsumerWidget {
                       onTap: () async {
                         await ref
                             .read(playlistsProvider.notifier)
-                            .addTrack(pl.id, track.id);
+                            .addTrack(pl.id, track);
                         if (ctx.mounted) Navigator.pop(ctx);
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Đã thêm vào "${pl.name}"'),
-                            ),
+                            SnackBar(content: Text('Đã thêm vào "${pl.name}"')),
                           );
                         }
                       },

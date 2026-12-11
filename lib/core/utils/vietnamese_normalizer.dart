@@ -39,7 +39,8 @@ class VietnameseNormalizer {
     }
     return buffer
         .toString()
-        .replaceAll(RegExp(r'[^\w\s]'), ' ')
+        .replaceAll(RegExp(r'\p{M}', unicode: true), '')
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }

@@ -22,10 +22,10 @@ Future<void> main() async {
   );
 
   audioHandler.onTrackStarted = (track) {
-    container.read(recentTracksProvider.notifier).recordPlay(track.id);
+    container.read(recentTracksProvider.notifier).recordPlay(track);
   };
-  audioHandler.resolveFullAudioUrl = (track) {
-    return container.read(musicRepositoryProvider).resolveFullAudioUrl(track);
+  audioHandler.findFullAudioStreams = (track) {
+    return container.read(musicRepositoryProvider).findFullAudioStreams(track);
   };
 
   runApp(

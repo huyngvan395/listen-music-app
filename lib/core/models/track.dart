@@ -46,7 +46,18 @@ class Track {
   final String countryCode;
   final String source;
 
-  bool get isPreviewOnly => source == 'iTunes' || source == 'Deezer';
+  bool get needsFullAudio =>
+      audioUrl.isEmpty || source == 'iTunes' || source == 'Deezer';
+
+  bool matchesDuration(Duration candidate) {
+    if (duration == Duration.zero) return candidate.inSeconds > 35;
+    if (duration.inSeconds > 45 && candidate.inSeconds <= 35) return false;
+    final tolerance = (duration.inMilliseconds * 0.12).clamp(
+      12000,
+      double.infinity,
+    );
+    return (candidate - duration).inMilliseconds.abs() <= tolerance;
+  }
 
   const Track({
     required this.id,

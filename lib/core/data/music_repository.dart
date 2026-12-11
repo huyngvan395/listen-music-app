@@ -15,16 +15,25 @@ class SmartSearchResult {
   final List<Track> tracks;
   final List<String> artists;
   final List<Playlist> playlists;
+  final Map<String, Map<String, int>> nextPages;
+  final bool hasSourceErrors;
+
+  bool get hasMore => nextPages.values.any((pages) => pages.isNotEmpty);
 
   const SmartSearchResult({
     this.topTrack,
     this.tracks = const [],
     this.artists = const [],
     this.playlists = const [],
+    this.nextPages = const {},
+    this.hasSourceErrors = false,
   });
 
   bool get isEmpty =>
-      topTrack == null && tracks.isEmpty && artists.isEmpty && playlists.isEmpty;
+      topTrack == null &&
+      tracks.isEmpty &&
+      artists.isEmpty &&
+      playlists.isEmpty;
 }
 
 class MusicRepository {
@@ -35,15 +44,17 @@ class MusicRepository {
   static const _playlistsKey = 'soundwave_user_playlists_v1';
   static const _historyKey = 'soundwave_search_history_v1';
   static const _recentKey = 'soundwave_recent_tracks_v1';
+  static const _savedTracksKey = 'soundwave_saved_tracks_v1';
+
+  final _fullAudioResolver = FullAudioResolver();
+  late final Map<String, Track> _savedTracks = _loadSavedTracks();
 
   List<Track> _liveCatalogCache = [];
   final Map<String, List<Track>> _countryCache = {};
 
-  MusicRepository({
-    required Dio dio,
-    required SharedPreferences prefs,
-  })  : _remote = RemoteMusicService(dio),
-        _prefs = prefs;
+  MusicRepository({required Dio dio, required SharedPreferences prefs})
+    : _remote = RemoteMusicService(dio),
+      _prefs = prefs;
 
   /// Fetch toàn bộ nhạc THẬT thịnh hành & theo từng quốc gia (VN, US, KR, JP, GB, Global).
   /// Chỉ fallback về CuratedCatalog nếu thiết bị hoàn toàn mất mạng.
@@ -150,93 +161,186 @@ class MusicRepository {
     return _remote.fetchSyncedLyrics(track.title, track.artist);
   }
 
-  Future<String?> resolveFullAudioUrl(Track track) async {
-    if (!track.isPreviewOnly) return track.audioUrl;
-    final ytUrl = await FullAudioResolver.instance.resolveFullAudioUrl(
-      track.title,
-      track.artist,
-    );
-    if (ytUrl != null && ytUrl.isNotEmpty) return ytUrl;
-    return _remote.resolveFullAudioUrl(track);
+  Stream<Uri> findFullAudioStreams(Track track) async* {
+    final seen = <Uri>{};
+    final original = Uri.tryParse(track.audioUrl);
+    if (!track.needsFullAudio && original != null) seen.add(original);
+    for (final candidate in await _remote.findFullTracks(track)) {
+      final uri = Uri.tryParse(candidate.audioUrl);
+      if (uri != null && uri.scheme == 'https' && seen.add(uri)) yield uri;
+    }
+    yield* _fullAudioResolver.findStreams(track);
   }
 
-  /// Tìm kiếm BẤT KỲ bài hát nào theo thời gian thực từ iTunes, Audius & Deezer,
-  /// kết hợp xếp hạng thông minh hỗ trợ tiếng Việt không dấu & chịu lỗi gõ nhẹ.
-  Future<SmartSearchResult> smartSearch(String query) async {
+  SmartSearchResult localSearch(String query) {
+    final tracks = _rankTracks(query, getKnownTracks());
+    return _searchResult(tracks, _matchingPlaylists(query));
+  }
+
+  Future<SmartSearchResult> smartSearch(
+    String query, {
+    SmartSearchResult? previous,
+    CancelToken? cancelToken,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const SmartSearchResult();
 
-    // 1. Gọi API tìm kiếm trực tuyến song song (cả bản gốc & bản chuẩn hóa không dấu nếu khác)
     final normalized = VietnameseNormalizer.normalize(trimmed);
-    final remoteFuture = _remote.searchAnySong(trimmed);
-    final normalizedFuture = (normalized.isNotEmpty && normalized != trimmed.toLowerCase())
-        ? _remote.searchAnySong(normalized)
-        : Future.value(<Track>[]);
+    final queries =
+        previous?.nextPages.keys.toList() ??
+        [
+          trimmed,
+          if (normalized.isNotEmpty && normalized != trimmed.toLowerCase())
+            normalized,
+        ];
+    final pages = await Future.wait(
+      queries.map((term) {
+        return _remote.searchAnySong(
+          term,
+          pages: previous?.nextPages[term],
+          cancelToken: cancelToken,
+        );
+      }),
+    );
 
-    final localTracks = _liveCatalogCache.isNotEmpty
-        ? _liveCatalogCache
-        : CuratedCatalog.tracks;
+    final online = pages.expand((page) => page.tracks).toList();
+    final tracks = previous == null
+        ? _rankTracks(trimmed, [
+            ...online,
+            ...getKnownTracks(),
+          ], onlineIds: online.map((track) => track.id).toSet())
+        : _deduplicate([
+            ...previous.tracks,
+            ..._rankTracks(
+              trimmed,
+              online,
+              onlineIds: online.map((track) => track.id).toSet(),
+            ),
+          ]);
 
-    final fetched = await Future.wait([remoteFuture, normalizedFuture]);
-    final mergedPool = <Track>[...fetched[0], ...fetched[1], ...localTracks];
+    return _searchResult(
+      tracks,
+      previous?.playlists ?? _matchingPlaylists(trimmed),
+      nextPages: {
+        for (var i = 0; i < queries.length; i++)
+          if (pages[i].nextPages.isNotEmpty) queries[i]: pages[i].nextPages,
+      },
+      hasSourceErrors: pages.any((page) => page.hasErrors),
+    );
+  }
 
-    // Khử trùng lặp theo id hoặc title+artist
-    final deduped = <Track>[];
-    final seen = <String>{};
-    for (final t in mergedPool) {
-      final key =
-          '${VietnameseNormalizer.normalize(t.title)}__${VietnameseNormalizer.normalize(t.artist)}';
-      if (seen.add(key)) {
-        deduped.add(t);
-      }
-    }
-
-    // Chấm điểm mức độ liên quan (ưu tiên kết quả khớp tiếng Việt không dấu & API)
-    final scoredTracks = <({Track track, double score})>[];
-    for (final track in deduped) {
-      final titleScore = VietnameseNormalizer.matchScore(trimmed, track.title);
-      final artistScore = VietnameseNormalizer.matchScore(trimmed, track.artist);
-      final combinedScore = VietnameseNormalizer.matchScore(
-        trimmed,
-        '${track.artist} ${track.title}',
+  List<Track> _deduplicate(Iterable<Track> tracks) {
+    final byRecording = <(String, String), Track>{};
+    for (final track in tracks) {
+      final key = (
+        VietnameseNormalizer.normalize(track.title),
+        VietnameseNormalizer.normalize(track.artist),
       );
-      var best = [titleScore, artistScore, combinedScore]
-          .reduce((a, b) => a > b ? a : b);
-
-      // Giữ lại các kết quả trả về trực tiếp từ API tìm kiếm dù tên có ký tự đặc biệt
-      final isFromRemoteSearch = fetched[0].contains(track) || fetched[1].contains(track);
-      if (isFromRemoteSearch && best < 0.4) {
-        best = 0.45;
-      }
-
-      if (best >= 0.35) {
-        scoredTracks.add((track: track, score: best));
+      final old = byRecording[key];
+      if (old == null ||
+          (old.needsFullAudio && !track.needsFullAudio) ||
+          (old.needsFullAudio == track.needsFullAudio &&
+              old.duration == Duration.zero &&
+              track.duration > Duration.zero)) {
+        byRecording[key] = track;
       }
     }
+    return byRecording.values.toList();
+  }
 
-    scoredTracks.sort((a, b) => b.score.compareTo(a.score));
-    final matchedTracks = scoredTracks.map((e) => e.track).toList();
-
-    final artistSet = <String>{};
-    for (final t in matchedTracks) {
-      artistSet.add(t.artist);
+  List<Track> _rankTracks(
+    String query,
+    Iterable<Track> tracks, {
+    Set<String> onlineIds = const {},
+  }) {
+    final scored = <({Track track, double score, int order})>[];
+    var order = 0;
+    for (final track in _deduplicate(tracks)) {
+      final scores = [
+        VietnameseNormalizer.matchScore(query, track.title),
+        VietnameseNormalizer.matchScore(query, track.artist),
+        VietnameseNormalizer.matchScore(
+          query,
+          '${track.artist} ${track.title}',
+        ),
+        if (onlineIds.contains(track.id)) 0.35,
+      ];
+      final score = scores.reduce((a, b) => a > b ? a : b);
+      if (score >= 0.35) {
+        scored.add((track: track, score: score, order: order++));
+      }
     }
+    scored.sort((a, b) {
+      final relevance = b.score.compareTo(a.score);
+      if (relevance != 0) return relevance;
+      if (a.track.needsFullAudio != b.track.needsFullAudio) {
+        return a.track.needsFullAudio ? 1 : -1;
+      }
+      return a.order.compareTo(b.order);
+    });
+    return scored.map((entry) => entry.track).toList();
+  }
 
-    final allPlaylists = await getAllPlaylists();
-    final matchedPlaylists = allPlaylists
+  List<Playlist> _matchingPlaylists(String query) {
+    return _readPlaylists()
         .where(
-          (p) =>
-              VietnameseNormalizer.matchScore(trimmed, p.name) >= 0.4 ||
-              VietnameseNormalizer.matchScore(trimmed, p.description) >= 0.4,
+          (playlist) =>
+              VietnameseNormalizer.matchScore(query, playlist.name) >= 0.4 ||
+              VietnameseNormalizer.matchScore(query, playlist.description) >=
+                  0.4,
         )
         .toList();
+  }
 
+  SmartSearchResult _searchResult(
+    List<Track> tracks,
+    List<Playlist> playlists, {
+    Map<String, Map<String, int>> nextPages = const {},
+    bool hasSourceErrors = false,
+  }) {
     return SmartSearchResult(
-      topTrack: matchedTracks.isNotEmpty ? matchedTracks.first : null,
-      tracks: matchedTracks,
-      artists: artistSet.take(10).toList(),
-      playlists: matchedPlaylists,
+      topTrack: tracks.firstOrNull,
+      tracks: tracks,
+      artists: tracks.map((track) => track.artist).toSet().take(10).toList(),
+      playlists: playlists,
+      nextPages: nextPages,
+      hasSourceErrors: hasSourceErrors,
     );
+  }
+
+  List<Track> getKnownTracks() {
+    return {
+      ..._savedTracks,
+      for (final track in _liveCatalogCache) track.id: track,
+      for (final track in CuratedCatalog.tracks) track.id: track,
+    }.values.toList();
+  }
+
+  Future<void> rememberTrack(Track track) async {
+    _savedTracks[track.id] = track;
+    final storedIds = {
+      ...getFavoriteIds(),
+      ...getRecentTrackIds(),
+      ..._readPlaylists().expand((playlist) => playlist.trackIds),
+      track.id,
+    };
+    _savedTracks.removeWhere((id, _) => !storedIds.contains(id));
+    await _prefs.setString(
+      _savedTracksKey,
+      jsonEncode(_savedTracks.values.map((track) => track.toJson()).toList()),
+    );
+  }
+
+  Map<String, Track> _loadSavedTracks() {
+    final data = _prefs.getString(_savedTracksKey);
+    if (data == null) return {};
+    return {
+      for (final track
+          in (jsonDecode(data) as List).cast<Map<String, dynamic>>().map(
+            Track.fromJson,
+          ))
+        track.id: track,
+    };
   }
 
   // ==================== LOCAL STORAGE ====================
@@ -292,7 +396,9 @@ class MusicRepository {
     return list;
   }
 
-  Future<List<Playlist>> getAllPlaylists() async {
+  Future<List<Playlist>> getAllPlaylists() async => _readPlaylists();
+
+  List<Playlist> _readPlaylists() {
     final raw = _prefs.getString(_playlistsKey);
     final userPlaylists = <Playlist>[];
     if (raw != null && raw.isNotEmpty) {
@@ -306,7 +412,10 @@ class MusicRepository {
     return [...userPlaylists, ...CuratedCatalog.defaultPlaylists];
   }
 
-  Future<Playlist> createPlaylist(String name, {String description = ''}) async {
+  Future<Playlist> createPlaylist(
+    String name, {
+    String description = '',
+  }) async {
     final raw = _prefs.getString(_playlistsKey);
     final userPlaylists = <Playlist>[];
     if (raw != null && raw.isNotEmpty) {

@@ -19,7 +19,7 @@ dependencies:
   audio_service: ^0.18.17
   audio_session: ^0.2.3
   rxdart: ^0.28.0
-  youtube_explode_dart: ^2.3.10
+  youtube_explode_dart: ^3.1.0
 
   # Navigation
   go_router: ^17.0.1

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio/player_providers.dart';
+import '../../../core/data/music_repository.dart';
 import '../../../core/models/playlist.dart';
 import '../../../core/models/track.dart';
 import '../../../core/theme/app_theme.dart';
@@ -41,9 +42,13 @@ class LibraryScreen extends ConsumerWidget {
         body: catalogAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('Lỗi: $e')),
-          data: (allTracks) {
-            final favTracks =
-                allTracks.where((t) => favoriteIds.contains(t.id)).toList();
+          data: (_) {
+            final allTracks = ref
+                .read(musicRepositoryProvider)
+                .getKnownTracks();
+            final favTracks = allTracks
+                .where((t) => favoriteIds.contains(t.id))
+                .toList();
 
             final trackMap = {for (final t in allTracks) t.id: t};
             final recentTracks = recentIds
@@ -119,19 +124,11 @@ class LibraryScreen extends ConsumerWidget {
                               color: AppTheme.primary,
                               size: 32,
                             ),
-                            onPressed: () => _playPlaylist(
-                              context,
-                              ref,
-                              pl,
-                              allTracks,
-                            ),
+                            onPressed: () =>
+                                _playPlaylist(context, ref, pl, allTracks),
                           ),
-                          onTap: () => _showPlaylistTracks(
-                            context,
-                            ref,
-                            pl,
-                            allTracks,
-                          ),
+                          onTap: () =>
+                              _showPlaylistTracks(context, ref, pl, allTracks),
                         ),
                       );
                     },
@@ -296,10 +293,9 @@ class LibraryScreen extends ConsumerWidget {
           FilledButton(
             onPressed: () async {
               if (nameCtrl.text.trim().isEmpty) return;
-              await ref.read(playlistsProvider.notifier).createPlaylist(
-                    nameCtrl.text,
-                    description: descCtrl.text,
-                  );
+              await ref
+                  .read(playlistsProvider.notifier)
+                  .createPlaylist(nameCtrl.text, description: descCtrl.text);
               if (ctx.mounted) Navigator.pop(ctx);
             },
             child: const Text('Tạo'),

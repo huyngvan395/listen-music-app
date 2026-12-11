@@ -67,16 +67,19 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         ref.watch(dynamicPaletteProvider).valueOrNull ??
         DynamicPaletteColors.fallback;
     final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
+    final load =
+        ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
+    final currentPosition = ref.watch(positionDataProvider).valueOrNull;
+    final canSeek = load == TrackLoadState.ready;
     final posData =
-        ref.watch(positionDataProvider).valueOrNull ??
+        (canSeek ? currentPosition : null) ??
         PositionData(
           position: Duration.zero,
           bufferedPosition: Duration.zero,
           duration: track.duration,
         );
     final shuffle = ref.watch(shuffleEnabledProvider).valueOrNull ?? false;
-    final loopMode =
-        ref.watch(loopModeProvider).valueOrNull ?? AppLoopMode.off;
+    final loopMode = ref.watch(loopModeProvider).valueOrNull ?? AppLoopMode.off;
     final speed = ref.watch(playbackSpeedProvider).valueOrNull ?? 1.0;
     final sleepTimer =
         ref.watch(sleepTimerProvider).valueOrNull ?? const SleepTimerState();
@@ -97,10 +100,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            palette.backgroundTop,
-            palette.backgroundBottom,
-          ],
+          colors: [palette.backgroundTop, palette.backgroundBottom],
         ),
       ),
       child: Scaffold(
@@ -189,7 +189,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     ),
                     if (lyrics.isNotEmpty)
                       IconButton(
-                        icon: const Icon(Icons.auto_awesome, color: Colors.white70),
+                        icon: const Icon(
+                          Icons.auto_awesome,
+                          color: Colors.white70,
+                        ),
                         tooltip: 'Chia sẻ Lyric Card',
                         onPressed: () {
                           showModalBottomSheet<void>(
@@ -211,10 +214,19 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                         size: 28,
                       ),
                       onPressed: () =>
-                          ref.read(favoritesProvider.notifier).toggle(track.id),
+                          ref.read(favoritesProvider.notifier).toggle(track),
                     ),
                   ],
                 ),
+                if (load.message case final message?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                  ),
                 const SizedBox(height: 10),
                 // Thanh tua thời gian
                 Slider(
@@ -225,11 +237,13 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       ? posData.duration.inMilliseconds.toDouble()
                       : 1.0,
                   activeColor: palette.primary,
-                  onChanged: (value) {
-                    ref
-                        .read(audioHandlerProvider)
-                        .seek(Duration(milliseconds: value.round()));
-                  },
+                  onChanged: !canSeek || posData.duration == Duration.zero
+                      ? null
+                      : (value) {
+                          ref
+                              .read(audioHandlerProvider)
+                              .seek(Duration(milliseconds: value.round()));
+                        },
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -238,11 +252,19 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     children: [
                       Text(
                         _formatDuration(posData.position),
-                        style: const TextStyle(fontSize: 12, color: Colors.white70),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white70,
+                        ),
                       ),
                       Text(
-                        _formatDuration(posData.duration),
-                        style: const TextStyle(fontSize: 12, color: Colors.white70),
+                        posData.duration == Duration.zero
+                            ? '–:–'
+                            : _formatDuration(posData.duration),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white70,
+                        ),
                       ),
                     ],
                   ),
@@ -279,19 +301,30 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       child: IconButton(
                         iconSize: 42,
                         color: Colors.black,
-                        icon: Icon(
-                          isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                        ),
-                        onPressed: () {
-                          final handler = ref.read(audioHandlerProvider);
-                          if (isPlaying) {
-                            handler.pause();
-                          } else {
-                            handler.play();
-                          }
-                        },
+                        tooltip: isPlaying ? 'Tạm dừng' : 'Phát',
+                        icon: load == TrackLoadState.loading
+                            ? const SizedBox.square(
+                                dimension: 26,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.black,
+                                ),
+                              )
+                            : Icon(
+                                isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
+                        onPressed: load == TrackLoadState.loading
+                            ? null
+                            : () {
+                                final handler = ref.read(audioHandlerProvider);
+                                if (isPlaying) {
+                                  handler.pause();
+                                } else {
+                                  handler.play();
+                                }
+                              },
                       ),
                     ),
                     IconButton(
@@ -316,8 +349,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 const SizedBox(height: 14),
                 // Thanh công cụ phụ: Tốc độ phát, Hẹn giờ tắt nhạc, Hàng đợi phát
                 GlassContainer(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   borderRadius: BorderRadius.circular(14),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -339,8 +374,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                           sleepTimer.stopAfterCurrentTrack
                               ? 'Hết bài'
                               : (sleepTimer.remaining != null
-                                  ? _formatDuration(sleepTimer.remaining!)
-                                  : 'Hẹn giờ'),
+                                    ? _formatDuration(sleepTimer.remaining!)
+                                    : 'Hẹn giờ'),
                         ),
                       ),
                       TextButton.icon(
@@ -546,7 +581,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             ),
             if (state.isActive)
               ListTile(
-                leading: const Icon(Icons.cancel_outlined, color: Colors.redAccent),
+                leading: const Icon(
+                  Icons.cancel_outlined,
+                  color: Colors.redAccent,
+                ),
                 title: const Text(
                   'Hủy hẹn giờ',
                   style: TextStyle(color: Colors.redAccent),
@@ -620,7 +658,9 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
-                            color: isCurrent ? AppTheme.secondary : Colors.white,
+                            color: isCurrent
+                                ? AppTheme.secondary
+                                : Colors.white,
                           ),
                         ),
                         subtitle: Text(

@@ -17,6 +17,10 @@ final isPlayingProvider = StreamProvider<bool>((ref) {
   return ref.watch(audioHandlerProvider).playingStream;
 });
 
+final trackLoadProvider = StreamProvider<TrackLoadState>((ref) {
+  return ref.watch(audioHandlerProvider).trackLoadStream;
+});
+
 final positionDataProvider = StreamProvider<PositionData>((ref) {
   return ref.watch(audioHandlerProvider).positionDataStream;
 });
@@ -61,14 +65,18 @@ final catalogProvider = AsyncNotifierProvider<CatalogNotifier, List<Track>>(
 );
 
 /// BXH nhạc thịnh hành theo mã quốc gia ('vn', 'us', 'kr', 'jp', 'gb')
-final countryChartProvider =
-    FutureProvider.family<List<Track>, String>((ref, countryCode) async {
+final countryChartProvider = FutureProvider.family<List<Track>, String>((
+  ref,
+  countryCode,
+) async {
   return ref.watch(musicRepositoryProvider).getCountryChart(countryCode);
 });
 
 /// Tự động tải lời bài hát đồng bộ (.lrc) cho bài hát đang phát
-final currentTrackLyricsProvider =
-    FutureProvider.family<String?, Track>((ref, track) async {
+final currentTrackLyricsProvider = FutureProvider.family<String?, Track>((
+  ref,
+  track,
+) async {
   return ref.watch(musicRepositoryProvider).fetchLyricsForTrack(track);
 });
 
@@ -79,8 +87,13 @@ class FavoritesNotifier extends Notifier<Set<String>> {
     return ref.watch(musicRepositoryProvider).getFavoriteIds();
   }
 
-  Future<void> toggle(String trackId) async {
-    state = await ref.read(musicRepositoryProvider).toggleFavorite(trackId);
+  Future<void> toggle(Track track) async {
+    final repository = ref.read(musicRepositoryProvider);
+    await repository.toggleFavorite(track.id);
+    if (repository.getFavoriteIds().contains(track.id)) {
+      await repository.rememberTrack(track);
+    }
+    state = repository.getFavoriteIds();
   }
 }
 
@@ -95,14 +108,18 @@ class RecentTracksNotifier extends Notifier<List<String>> {
     return ref.watch(musicRepositoryProvider).getRecentTrackIds();
   }
 
-  Future<void> recordPlay(String trackId) async {
-    state = await ref.read(musicRepositoryProvider).addRecentTrack(trackId);
+  Future<void> recordPlay(Track track) async {
+    final repository = ref.read(musicRepositoryProvider);
+    await repository.addRecentTrack(track.id);
+    await repository.rememberTrack(track);
+    state = repository.getRecentTrackIds();
   }
 }
 
-final recentTracksProvider = NotifierProvider<RecentTracksNotifier, List<String>>(
-  RecentTracksNotifier.new,
-);
+final recentTracksProvider =
+    NotifierProvider<RecentTracksNotifier, List<String>>(
+      RecentTracksNotifier.new,
+    );
 
 /// Quản lý danh sách Playlist (Mặc định + Người dùng tạo)
 class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
@@ -120,10 +137,10 @@ class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
     );
   }
 
-  Future<void> addTrack(String playlistId, String trackId) async {
-    await ref
-        .read(musicRepositoryProvider)
-        .addTrackToPlaylist(playlistId, trackId);
+  Future<void> addTrack(String playlistId, Track track) async {
+    final repository = ref.read(musicRepositoryProvider);
+    await repository.addTrackToPlaylist(playlistId, track.id);
+    await repository.rememberTrack(track);
     state = await AsyncValue.guard(
       () => ref.read(musicRepositoryProvider).getAllPlaylists(),
     );
@@ -132,5 +149,5 @@ class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
 
 final playlistsProvider =
     AsyncNotifierProvider<PlaylistsNotifier, List<Playlist>>(
-  PlaylistsNotifier.new,
-);
+      PlaylistsNotifier.new,
+    );

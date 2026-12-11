@@ -1,54 +1,66 @@
-import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-/// Singleton resolver trích xuất luồng âm thanh trọn bài từ YouTube (Lazy Resolution).
-/// Chỉ chạy khi người dùng bấm phát bài hát và lưu cache trong bộ nhớ.
+import '../models/track.dart';
+import '../utils/vietnamese_normalizer.dart';
+
 class FullAudioResolver {
-  FullAudioResolver._internal();
+  static const _timeout = Duration(seconds: 8);
 
-  static final FullAudioResolver instance = FullAudioResolver._internal();
-
-  final YoutubeExplode _yt = YoutubeExplode();
-  final Map<String, String> _cache = {};
-
-  /// Tìm và trích xuất URL luồng âm thanh có bitrate cao nhất cho [title] & [artist].
-  /// Trả về `null` nếu có lỗi hoặc vượt quá 8 giây để fallback về previewUrl.
-  Future<String?> resolveFullAudioUrl(String title, String artist) async {
-    final cacheKey = '${title.trim().toLowerCase()}__${artist.trim().toLowerCase()}';
-    final cached = _cache[cacheKey];
-    if (cached != null && cached.isNotEmpty) {
-      return cached;
-    }
-
+  Stream<Uri> findStreams(Track track) async* {
+    if (kIsWeb) return;
+    final youtube = YoutubeExplode();
     try {
-      final query = '$title $artist official audio';
-      final searchList = await _yt.search
-          .search(query)
-          .timeout(const Duration(seconds: 8));
-
-      if (searchList.isEmpty) return null;
-
-      final videoId = searchList.first.id;
-      final manifest = await _yt.videos.streamsClient
-          .getManifest(videoId)
-          .timeout(const Duration(seconds: 8));
-
-      if (manifest.audioOnly.isEmpty) return null;
-
-      final bestAudio = manifest.audioOnly.withHighestBitrate();
-      final url = bestAudio.url.toString();
-      if (url.isEmpty) return null;
-
-      _cache[cacheKey] = url;
-      return url;
+      final videos = await youtube.search
+          .search('${track.title} ${track.artist} official audio')
+          .timeout(_timeout);
+      for (final video in videos.where((v) => _matches(track, v)).take(3)) {
+        try {
+          final manifest = await youtube.videos.streamsClient
+              .getManifest(video.id, requireWatchPage: false)
+              .timeout(_timeout);
+          if (manifest.audioOnly.isEmpty) continue;
+          final mp4 = manifest.audioOnly.where(
+            (stream) => stream.container == StreamContainer.mp4,
+          );
+          yield (mp4.isEmpty ? manifest.audioOnly : mp4)
+              .withHighestBitrate()
+              .url;
+        } catch (_) {
+          // Thử bản ghi phù hợp kế tiếp khi manifest hết hạn hoặc bị chặn.
+        }
+      }
     } catch (_) {
-      // Fallback an toàn về previewUrl 30s nếu lỗi mạng hoặc timeout
-      return null;
+      // Nguồn có thể giới hạn truy cập hoặc tạm thời không phản hồi.
+    } finally {
+      youtube.close();
     }
   }
 
-  void dispose() {
-    _yt.close();
+  bool _matches(Track track, Video video) {
+    final title = VietnameseNormalizer.normalize(track.title);
+    final artist = VietnameseNormalizer.normalize(track.artist);
+    final videoTitle = VietnameseNormalizer.normalize(video.title);
+    final channel = VietnameseNormalizer.normalize(video.author);
+    final duration = video.duration;
+    if (title.isEmpty || artist.isEmpty || duration == null) return false;
+    if (!' $videoTitle '.contains(' $title ')) return false;
+    if (!' $videoTitle $channel '.contains(' $artist ')) return false;
+
+    const variants = [
+      'cover',
+      'karaoke',
+      'reaction',
+      'sped up',
+      'slowed',
+      'live',
+      'remix',
+    ];
+    final isOtherVersion = variants.any(
+      (word) =>
+          ' $videoTitle '.contains(' $word ') &&
+          !' $title '.contains(' $word '),
+    );
+    return !isOtherVersion && track.matchesDuration(duration);
   }
 }
