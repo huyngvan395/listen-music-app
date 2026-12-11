@@ -69,6 +69,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
     final load =
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
+    final edition = ref.watch(playbackEditionProvider).valueOrNull;
     final currentPosition = ref.watch(positionDataProvider).valueOrNull;
     final canSeek = load == TrackLoadState.ready;
     final posData =
@@ -218,6 +219,77 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     ),
                   ],
                 ),
+                if (canSeek && edition != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: edition.isFullTrack
+                                ? const Color(
+                                    0xFF80E8A6,
+                                  ).withValues(alpha: 0.16)
+                                : Colors.white.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              edition.isFullTrack
+                                  ? 'Bản đầy đủ'
+                                  : 'Bản nghe thử 30s',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: edition.isFullTrack
+                                    ? const Color(0xFFA6F2BF)
+                                    : Colors.white70,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (!edition.isFullTrack)
+                          TextButton(
+                            onPressed: edition.isUpgrading
+                                ? null
+                                : () async {
+                                    final upgraded = await ref
+                                        .read(audioHandlerProvider)
+                                        .tryFullAudio();
+                                    if (mounted &&
+                                        context.mounted &&
+                                        !upgraded &&
+                                        ref
+                                                .read(audioHandlerProvider)
+                                                .currentTrack
+                                                ?.id ==
+                                            track.id) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Chưa tìm được bản đầy đủ. Bạn có thể thử lại.',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                            child: Text(
+                              edition.isUpgrading
+                                  ? 'Đang tải bản đầy đủ…'
+                                  : 'Thử tải bản đầy đủ',
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 if (load.message case final message?)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),

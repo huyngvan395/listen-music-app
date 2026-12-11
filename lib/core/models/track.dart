@@ -34,6 +34,7 @@ class Track {
   final String album;
   final String coverUrl;
   final String audioUrl;
+  final String previewUrl;
   final Duration duration;
   final MusicGenre genre;
   final List<MoodType> moods;
@@ -48,6 +49,18 @@ class Track {
 
   bool get needsFullAudio =>
       audioUrl.isEmpty || source == 'iTunes' || source == 'Deezer';
+
+  Uri? get previewUri =>
+      audioUri(previewUrl) ?? (needsFullAudio ? audioUri(audioUrl) : null);
+
+  static Uri? audioUri(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+            (uri.scheme == 'https' || uri.scheme == 'http') &&
+            uri.host.isNotEmpty
+        ? uri
+        : null;
+  }
 
   bool matchesDuration(Duration candidate) {
     if (duration == Duration.zero) return candidate.inSeconds > 35;
@@ -66,6 +79,7 @@ class Track {
     required this.album,
     required this.coverUrl,
     required this.audioUrl,
+    this.previewUrl = '',
     required this.duration,
     required this.genre,
     this.moods = const [],
@@ -86,6 +100,7 @@ class Track {
     String? album,
     String? coverUrl,
     String? audioUrl,
+    String? previewUrl,
     Duration? duration,
     MusicGenre? genre,
     List<MoodType>? moods,
@@ -105,6 +120,7 @@ class Track {
       album: album ?? this.album,
       coverUrl: coverUrl ?? this.coverUrl,
       audioUrl: audioUrl ?? this.audioUrl,
+      previewUrl: previewUrl ?? this.previewUrl,
       duration: duration ?? this.duration,
       genre: genre ?? this.genre,
       moods: moods ?? this.moods,
@@ -127,6 +143,7 @@ class Track {
       'album': album,
       'coverUrl': coverUrl,
       'audioUrl': audioUrl,
+      'previewUrl': previewUrl,
       'durationMs': duration.inMilliseconds,
       'genre': genre.name,
       'moods': moods.map((m) => m.name).toList(),
@@ -149,6 +166,7 @@ class Track {
       album: json['album'] as String? ?? 'Single',
       coverUrl: json['coverUrl'] as String,
       audioUrl: json['audioUrl'] as String,
+      previewUrl: json['previewUrl'] as String? ?? '',
       duration: Duration(milliseconds: json['durationMs'] as int? ?? 180000),
       genre: MusicGenre.values.firstWhere(
         (g) => g.name == json['genre'],

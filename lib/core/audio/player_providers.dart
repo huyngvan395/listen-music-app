@@ -21,6 +21,10 @@ final trackLoadProvider = StreamProvider<TrackLoadState>((ref) {
   return ref.watch(audioHandlerProvider).trackLoadStream;
 });
 
+final playbackEditionProvider = StreamProvider<PlaybackEdition?>((ref) {
+  return ref.watch(audioHandlerProvider).playbackEditionStream;
+});
+
 final positionDataProvider = StreamProvider<PositionData>((ref) {
   return ref.watch(audioHandlerProvider).positionDataStream;
 });

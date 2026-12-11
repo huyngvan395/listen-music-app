@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/playlist.dart';
+import '../models/resolved_audio.dart';
 import '../models/track.dart';
 import '../utils/vietnamese_normalizer.dart';
 import 'curated_catalog.dart';
@@ -46,7 +47,7 @@ class MusicRepository {
   static const _recentKey = 'soundwave_recent_tracks_v1';
   static const _savedTracksKey = 'soundwave_saved_tracks_v1';
 
-  final _fullAudioResolver = FullAudioResolver();
+  late final FullAudioResolver _fullAudioResolver;
   late final Map<String, Track> _savedTracks = _loadSavedTracks();
 
   List<Track> _liveCatalogCache = [];
@@ -54,7 +55,9 @@ class MusicRepository {
 
   MusicRepository({required Dio dio, required SharedPreferences prefs})
     : _remote = RemoteMusicService(dio),
-      _prefs = prefs;
+      _prefs = prefs {
+    _fullAudioResolver = FullAudioResolver(dio, _remote);
+  }
 
   /// Fetch toàn bộ nhạc THẬT thịnh hành & theo từng quốc gia (VN, US, KR, JP, GB, Global).
   /// Chỉ fallback về CuratedCatalog nếu thiết bị hoàn toàn mất mạng.
@@ -161,16 +164,17 @@ class MusicRepository {
     return _remote.fetchSyncedLyrics(track.title, track.artist);
   }
 
-  Stream<Uri> findFullAudioStreams(Track track) async* {
-    final seen = <Uri>{};
-    final original = Uri.tryParse(track.audioUrl);
-    if (!track.needsFullAudio && original != null) seen.add(original);
-    for (final candidate in await _remote.findFullTracks(track)) {
-      final uri = Uri.tryParse(candidate.audioUrl);
-      if (uri != null && uri.scheme == 'https' && seen.add(uri)) yield uri;
-    }
-    yield* _fullAudioResolver.findStreams(track);
-  }
+  Future<ResolvedAudio?> resolveAudio(
+    Track track, {
+    required bool fullOnly,
+    Uri? rejectedUrl,
+  }) => _fullAudioResolver.resolve(
+    track,
+    fullOnly: fullOnly,
+    rejectedUrl: rejectedUrl,
+  );
+
+  Future<Uri?> findPreview(Track track) => _remote.findPreview(track);
 
   SmartSearchResult localSearch(String query) {
     final tracks = _rankTracks(query, getKnownTracks());
@@ -237,13 +241,22 @@ class MusicRepository {
         VietnameseNormalizer.normalize(track.artist),
       );
       final old = byRecording[key];
-      if (old == null ||
-          (old.needsFullAudio && !track.needsFullAudio) ||
-          (old.needsFullAudio == track.needsFullAudio &&
-              old.duration == Duration.zero &&
-              track.duration > Duration.zero)) {
+      if (old == null) {
         byRecording[key] = track;
+        continue;
       }
+      final (primary, other) = old.needsFullAudio && !track.needsFullAudio
+          ? (track, old)
+          : (old, track);
+      final otherHasBetterCover =
+          primary.coverUrl.isEmpty ||
+          (!primary.coverUrl.contains('600x600bb') &&
+              other.coverUrl.contains('600x600bb'));
+      byRecording[key] = primary.copyWith(
+        coverUrl: otherHasBetterCover ? other.coverUrl : primary.coverUrl,
+        previewUrl: (primary.previewUri ?? other.previewUri)?.toString(),
+        duration: primary.duration == Duration.zero ? other.duration : null,
+      );
     }
     return byRecording.values.toList();
   }
@@ -255,6 +268,7 @@ class MusicRepository {
   }) {
     final scored = <({Track track, double score, int order})>[];
     var order = 0;
+    final normalizedQuery = VietnameseNormalizer.normalize(query);
     for (final track in _deduplicate(tracks)) {
       final scores = [
         VietnameseNormalizer.matchScore(query, track.title),
@@ -265,7 +279,14 @@ class MusicRepository {
         ),
         if (onlineIds.contains(track.id)) 0.35,
       ];
-      final score = scores.reduce((a, b) => a > b ? a : b);
+      final score = switch ((
+        normalizedQuery == VietnameseNormalizer.normalize(track.title),
+        normalizedQuery == VietnameseNormalizer.normalize(track.artist),
+      )) {
+        (true, _) => 2.0,
+        (_, true) => 1.5,
+        _ => scores.reduce((a, b) => a > b ? a : b),
+      };
       if (score >= 0.35) {
         scored.add((track: track, score: score, order: order++));
       }
@@ -317,7 +338,8 @@ class MusicRepository {
   }
 
   Future<void> rememberTrack(Track track) async {
-    _savedTracks[track.id] = track;
+    final preview = track.previewUri ?? _savedTracks[track.id]?.previewUri;
+    _savedTracks[track.id] = track.copyWith(previewUrl: preview?.toString());
     final storedIds = {
       ...getFavoriteIds(),
       ...getRecentTrackIds(),

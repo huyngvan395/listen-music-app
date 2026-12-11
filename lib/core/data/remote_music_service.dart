@@ -28,7 +28,11 @@ typedef _SourcePage = ({List<Track> tracks, bool hasMore});
 class RemoteMusicService {
   final Dio _dio;
   static const _audiusBase = 'https://api.audius.co/v1';
+  static const _audiusDiscovery = 'https://discoveryprovider.audius.co/v1';
   static const _searchLimit = 25;
+  static const _itunesLimit = 50;
+  final _itunesPages = <(String, String), ({String first, bool needsWindow})>{};
+  final _previewRequests = <String, Future<Uri?>>{};
 
   static const List<CountryChartInfo> supportedCountries = [
     CountryChartInfo(code: 'vn', name: 'Việt Nam', flag: '🇻🇳'),
@@ -83,6 +87,23 @@ class RemoteMusicService {
           );
         }
 
+        final links = entry['link'];
+        final previewUrl = links is List
+            ? links
+                  .whereType<Map<String, dynamic>>()
+                  .map((link) {
+                    final attrs = link['attributes'];
+                    if (attrs is! Map) return '';
+                    final type = attrs['type']?.toString() ?? '';
+                    return type.startsWith('audio/')
+                        ? attrs['href']?.toString() ?? ''
+                        : '';
+                  })
+                  .firstWhere(
+                    (url) => Track.audioUri(url) != null,
+                    orElse: () => '',
+                  )
+            : '';
         final catObj = entry['category'] as Map<String, dynamic>?;
         final catAttr = catObj?['attributes'] as Map<String, dynamic>?;
         final rawGenre = catAttr?['label']?.toString();
@@ -95,6 +116,7 @@ class RemoteMusicService {
             album: album,
             coverUrl: coverUrl,
             audioUrl: '',
+            previewUrl: previewUrl,
             duration: Duration.zero,
             genre: _mapGenre(rawGenre, countryCode: code),
             moods: _inferMoods(rawGenre),
@@ -189,6 +211,7 @@ class RemoteMusicService {
             _ => _searchItunes(
               query,
               country: source,
+              page: page,
               cancelToken: cancelToken,
             ),
           });
@@ -221,29 +244,86 @@ class RemoteMusicService {
     return (tracks: tracks, nextPages: nextPages, hasErrors: hasErrors);
   }
 
-  Future<List<Track>> findFullTracks(Track track) async {
-    final query = '${track.title} ${track.artist}';
-    final sources = await Future.wait([
-      _searchAudius(
-        query,
-        limit: 10,
-      ).then((page) => page.tracks).catchError((Object _) => <Track>[]),
-      _searchJioSaavn(
-        query,
-        limit: 10,
-      ).then((page) => page.tracks).catchError((Object _) => <Track>[]),
-    ]);
+  Future<Uri?> findAudiusFullAudio(Track track, CancelToken cancelToken) async {
+    Future<Uri?> match(String baseUrl) async {
+      try {
+        final response = await _searchAudius(
+          '${track.title} ${track.artist}',
+          limit: 15,
+          cancelToken: cancelToken,
+          baseUrl: baseUrl,
+        );
+        for (final candidate in response.tracks) {
+          if (_sameRecording(track, candidate) &&
+              track.matchesDuration(candidate.duration)) {
+            final url = Track.audioUri(candidate.audioUrl);
+            if (url != null) return url;
+          }
+        }
+      } catch (_) {
+        // Nút còn lại vẫn có thể trả luồng của cùng bản thu.
+      }
+      return null;
+    }
+
+    return Stream.fromFutures([
+      match(_audiusDiscovery),
+      match(_audiusBase),
+    ]).firstWhere((url) => url != null, orElse: () => null);
+  }
+
+  Future<Uri?> findPreview(Track track) async {
+    final preview = track.previewUri;
+    if (preview != null) return preview;
+    return _previewRequests.putIfAbsent(track.id, () async {
+      final token = CancelToken();
+      try {
+        final query = '${track.title} ${track.artist}';
+        Future<Uri?> match(Future<_SourcePage> request) async {
+          try {
+            for (final candidate in (await request).tracks) {
+              if (_sameRecording(track, candidate) &&
+                  candidate.previewUri != null) {
+                return candidate.previewUri;
+              }
+            }
+          } catch (_) {
+            // Các nguồn còn lại vẫn có thể trả về bản nghe thử.
+          }
+          return null;
+        }
+
+        final stores = {track.countryCode.toLowerCase(), 'vn', 'us'}
+          ..remove('global');
+        final replies = Stream.fromFutures([
+          for (final country in stores)
+            match(
+              _searchItunes(
+                query,
+                country: country,
+                cancelToken: token,
+                limit: 10,
+              ),
+            ),
+          match(_searchDeezer(query, page: 0, cancelToken: token)),
+        ]);
+        return await replies
+            .firstWhere((url) => url != null, orElse: () => null)
+            .timeout(const Duration(milliseconds: 5500), onTimeout: () => null);
+      } finally {
+        token.cancel();
+        _previewRequests.remove(track.id);
+      }
+    });
+  }
+
+  bool _sameRecording(Track track, Track candidate) {
     final title = VietnameseNormalizer.normalize(track.title);
     final artist = VietnameseNormalizer.normalize(track.artist);
-    return [
-      for (final candidate in sources.expand((tracks) => tracks))
-        if (title.isNotEmpty &&
-            artist.isNotEmpty &&
-            VietnameseNormalizer.normalize(candidate.title) == title &&
-            VietnameseNormalizer.normalize(candidate.artist) == artist &&
-            track.matchesDuration(candidate.duration))
-          candidate,
-    ];
+    return title.isNotEmpty &&
+        artist.isNotEmpty &&
+        title == VietnameseNormalizer.normalize(candidate.title) &&
+        artist == VietnameseNormalizer.normalize(candidate.artist);
   }
 
   Future<_SourcePage> _searchJioSaavn(
@@ -331,22 +411,55 @@ class RemoteMusicService {
   Future<_SourcePage> _searchItunes(
     String query, {
     required String country,
+    int page = 0,
+    int limit = _itunesLimit,
     CancelToken? cancelToken,
   }) async {
-    final res = await _dio.get<dynamic>(
-      'https://itunes.apple.com/search',
-      queryParameters: {
-        'term': query,
-        'media': 'music',
-        'entity': 'song',
-        'country': country,
-        'limit': 200,
-      },
-      cancelToken: cancelToken,
-    );
-    final map = _asMap(res.data);
-    final items = map?['results'] as List<dynamic>?;
-    if (items == null) throw const FormatException('iTunes search');
+    Future<List<dynamic>> request(int count, int offset) async {
+      final res = await _dio.get<dynamic>(
+        'https://itunes.apple.com/search',
+        queryParameters: {
+          'term': query,
+          'media': 'music',
+          'entity': 'song',
+          'country': country,
+          'limit': count,
+          'offset': offset,
+        },
+        cancelToken: cancelToken,
+      );
+      final items = _asMap(res.data)?['results'] as List<dynamic>?;
+      if (items == null) throw const FormatException('iTunes search');
+      return items;
+    }
+
+    String fingerprint(List<dynamic> items) => items
+        .whereType<Map<String, dynamic>>()
+        .map((item) => item['trackId'])
+        .join(',');
+
+    final key = (query, country);
+    final offset = page * limit;
+    final previous = _itunesPages[key];
+    var needsWindow = page > 0 && (previous?.needsWindow ?? false);
+    var items = needsWindow ? <dynamic>[] : await request(limit, offset);
+    if (page > 0 && items.isNotEmpty && fingerprint(items) == previous?.first) {
+      needsWindow = true;
+    }
+    if (needsWindow) {
+      // Apple c? th? b? qua offset. L?y ph?n ti?p theo t? c?a s? t?i ?a 200.
+      final window = await request((offset + limit).clamp(limit, 200), 0);
+      items = window.skip(offset).take(limit).toList();
+    }
+    if (limit == _itunesLimit && (page == 0 || needsWindow)) {
+      if (!_itunesPages.containsKey(key) && _itunesPages.length >= 128) {
+        _itunesPages.remove(_itunesPages.keys.first);
+      }
+      _itunesPages[key] = (
+        first: page == 0 ? fingerprint(items) : previous?.first ?? '',
+        needsWindow: needsWindow,
+      );
+    }
 
     final tracks = <Track>[];
     for (final item in items) {
@@ -371,6 +484,7 @@ class RemoteMusicService {
           album: item['collectionName']?.toString() ?? 'Single',
           coverUrl: cover,
           audioUrl: '',
+          previewUrl: item['previewUrl']?.toString() ?? '',
           duration: Duration(milliseconds: durMs),
           genre: _mapGenre(rawGenre, countryCode: country),
           moods: _inferMoods(rawGenre),
@@ -379,7 +493,10 @@ class RemoteMusicService {
         ),
       );
     }
-    return (tracks: tracks, hasMore: false);
+    return (
+      tracks: tracks,
+      hasMore: items.length >= limit && (!needsWindow || offset + limit < 200),
+    );
   }
 
   Future<_SourcePage> _searchAudius(
@@ -387,9 +504,10 @@ class RemoteMusicService {
     int page = 0,
     int limit = _searchLimit,
     CancelToken? cancelToken,
+    String baseUrl = _audiusBase,
   }) async {
     final res = await _dio.get<dynamic>(
-      '$_audiusBase/tracks/search',
+      '$baseUrl/tracks/search',
       queryParameters: {
         'query': query,
         'app_name': 'SoundWaveFlutter',
@@ -401,7 +519,7 @@ class RemoteMusicService {
     final list = _asMap(res.data)?['data'] as List<dynamic>?;
     if (list == null) throw const FormatException('Audius search');
     return (
-      tracks: _parseAudiusList(list, isTrending: false),
+      tracks: _parseAudiusList(list, isTrending: false, baseUrl: baseUrl),
       hasMore: list.length >= limit,
     );
   }
@@ -447,7 +565,11 @@ class RemoteMusicService {
     }
   }
 
-  List<Track> _parseAudiusList(List<dynamic> list, {required bool isTrending}) {
+  List<Track> _parseAudiusList(
+    List<dynamic> list, {
+    required bool isTrending,
+    String baseUrl = _audiusBase,
+  }) {
     final parsed = <Track>[];
     for (final item in list) {
       if (item is! Map<String, dynamic>) continue;
@@ -472,8 +594,7 @@ class RemoteMusicService {
             artist: artist,
             album: item['mood']?.toString() ?? 'Audius',
             coverUrl: coverUrl,
-            audioUrl:
-                '$_audiusBase/tracks/$id/stream?app_name=SoundWaveFlutter',
+            audioUrl: '$baseUrl/tracks/$id/stream?app_name=SoundWaveFlutter',
             duration: Duration(seconds: durationSec),
             genre: mappedGenre,
             moods: _inferMoods(rawGenre),
@@ -517,6 +638,7 @@ class RemoteMusicService {
             album: album,
             coverUrl: coverUrl,
             audioUrl: '',
+            previewUrl: item['preview']?.toString() ?? '',
             duration: Duration(seconds: durationSec),
             genre: MusicGenre.usUk,
             moods: const [MoodType.happy],
