@@ -21,10 +21,6 @@ final trackLoadProvider = StreamProvider<TrackLoadState>((ref) {
   return ref.watch(audioHandlerProvider).trackLoadStream;
 });
 
-final playbackEditionProvider = StreamProvider<PlaybackEdition?>((ref) {
-  return ref.watch(audioHandlerProvider).playbackEditionStream;
-});
-
 final positionDataProvider = StreamProvider<PositionData>((ref) {
   return ref.watch(audioHandlerProvider).positionDataStream;
 });
@@ -77,12 +73,10 @@ final countryChartProvider = FutureProvider.family<List<Track>, String>((
 });
 
 /// Tự động tải lời bài hát đồng bộ (.lrc) cho bài hát đang phát
-final currentTrackLyricsProvider = FutureProvider.family<String?, Track>((
-  ref,
-  track,
-) async {
-  return ref.watch(musicRepositoryProvider).fetchLyricsForTrack(track);
-});
+final currentTrackLyricsProvider =
+    FutureProvider.family<String?, (Track, String?)>((ref, key) async {
+      return ref.watch(musicRepositoryProvider).fetchLyricsForTrack(key.$1);
+    });
 
 /// Quản lý bài hát yêu thích
 class FavoritesNotifier extends Notifier<Set<String>> {
@@ -129,6 +123,7 @@ final recentTracksProvider =
 class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
   @override
   Future<List<Playlist>> build() async {
+    ref.watch(catalogProvider);
     return ref.watch(musicRepositoryProvider).getAllPlaylists();
   }
 

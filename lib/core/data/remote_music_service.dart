@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:dart_ytmusic_api/types.dart';
+import 'package:dart_ytmusic_api/yt_music.dart';
 import 'package:dio/dio.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../models/track.dart';
 import '../utils/vietnamese_normalizer.dart';
@@ -23,678 +26,485 @@ typedef RemoteSearchPage = ({
   bool hasErrors,
 });
 
-typedef _SourcePage = ({List<Track> tracks, bool hasMore});
+typedef _TrackPage = ({List<Track> tracks, bool hasMore});
 
 class RemoteMusicService {
-  final Dio _dio;
-  static const _audiusBase = 'https://api.audius.co/v1';
-  static const _audiusDiscovery = 'https://discoveryprovider.audius.co/v1';
-  static const _searchLimit = 25;
-  static const _itunesLimit = 50;
-  final _itunesPages = <(String, String), ({String first, bool needsWindow})>{};
-  final _previewRequests = <String, Future<Uri?>>{};
-
-  static const List<CountryChartInfo> supportedCountries = [
+  static const _audius = 'https://discoveryprovider.audius.co/v1';
+  static const _audiusGateway = 'https://api.audius.co/v1';
+  static const _budget = Duration(seconds: 8);
+  static const _pageSize = 25;
+  static const supportedCountries = [
     CountryChartInfo(code: 'vn', name: 'Việt Nam', flag: '🇻🇳'),
     CountryChartInfo(code: 'us', name: 'Mỹ (US-UK)', flag: '🇺🇸'),
     CountryChartInfo(code: 'kr', name: 'Hàn Quốc (K-Pop)', flag: '🇰🇷'),
     CountryChartInfo(code: 'jp', name: 'Nhật Bản (J-Pop)', flag: '🇯🇵'),
     CountryChartInfo(code: 'gb', name: 'Anh (UK)', flag: '🇬🇧'),
   ];
+  static const _chartQueries = {
+    'vn': 'BXH Nhạc Trẻ Việt Nam Top V-Pop 2026',
+    'global': 'Global Top 50',
+    'us': 'US-UK Hits',
+    'kr': 'K-Pop Hot',
+    'jp': 'Top J-Pop Hits Japan',
+    'gb': 'UK Top 50 Hits',
+  };
+  static const _lofiQueries = {
+    'Lo-fi Chill': 'nhạc lofi chill việt',
+    'Study Beats': 'lofi hip hop beats',
+    'Coding Flow': 'study chill music',
+    'Night Rain': 'lofi night rain',
+    'Acoustic Cafe': 'acoustic cafe instrumental',
+  };
 
-  RemoteMusicService(this._dio);
+  final Dio _dio;
+  final YTMusic _music;
+  Future<YTMusic>? _initialization;
+
+  RemoteMusicService(this._dio, {YTMusic? music}) : _music = music ?? YTMusic();
+
+  Future<T> _youtube<T>(Future<T> Function(YTMusic) action) async {
+    final init = _initialization ??= _music
+        .initialize(gl: 'VN', hl: 'en')
+        .timeout(_budget);
+    try {
+      await init;
+    } catch (_) {
+      if (identical(_initialization, init)) _initialization = null;
+      rethrow;
+    }
+    return action(_music).timeout(_budget);
+  }
+
+  Future<List<Track>> fetchHomeTracks() async {
+    try {
+      final sections = await _youtube((music) => music.getHomeSections());
+      return _unique(
+        _mapMusic(sections.expand((section) => section.contents)),
+      ).take(24).toList();
+    } catch (_) {
+      return [];
+    }
+  }
 
   Future<List<Track>> fetchCountryTopTracks(
-    String countryCode, {
+    String country, {
     int limit = 25,
   }) async {
-    final code = countryCode.toLowerCase();
+    final code = country.toLowerCase();
+    final query = _chartQueries[code] ?? _chartQueries['global']!;
+    List<Track> tracks = [];
     try {
-      final url =
-          'https://itunes.apple.com/$code/rss/topsongs/limit=$limit/json';
-      final res = await _dio.get<dynamic>(url);
-      final data = _asMap(res.data);
-      final feed = data?['feed'] as Map<String, dynamic>?;
-      final entries = feed?['entry'] as List<dynamic>?;
-      if (entries == null || entries.isEmpty) return [];
-
-      final parsed = <Track>[];
-      for (int i = 0; i < entries.length; i++) {
-        final entry = entries[i];
-        if (entry is! Map<String, dynamic>) continue;
-
-        final idObj = entry['id'] as Map<String, dynamic>?;
-        final idAttr = idObj?['attributes'] as Map<String, dynamic>?;
-        final trackId = idAttr?['im:id']?.toString() ?? '${code}_$i';
-
-        final titleObj = entry['im:name'] as Map<String, dynamic>?;
-        final title = titleObj?['label']?.toString() ?? 'Unknown';
-
-        final artistObj = entry['im:artist'] as Map<String, dynamic>?;
-        final artist = artistObj?['label']?.toString() ?? 'Unknown Artist';
-
-        final collectionObj = entry['im:collection'] as Map<String, dynamic>?;
-        final collName = collectionObj?['im:name'] as Map<String, dynamic>?;
-        final album = collName?['label']?.toString() ?? 'Single';
-
-        final images = entry['im:image'] as List<dynamic>? ?? [];
-        String coverUrl = '';
-        if (images.isNotEmpty) {
-          final lastImg = images.last as Map<String, dynamic>?;
-          coverUrl = (lastImg?['label']?.toString() ?? '').replaceAll(
-            '170x170bb',
-            '600x600bb',
-          );
-        }
-
-        final links = entry['link'];
-        final previewUrl = links is List
-            ? links
-                  .whereType<Map<String, dynamic>>()
-                  .map((link) {
-                    final attrs = link['attributes'];
-                    if (attrs is! Map) return '';
-                    final type = attrs['type']?.toString() ?? '';
-                    return type.startsWith('audio/')
-                        ? attrs['href']?.toString() ?? ''
-                        : '';
-                  })
-                  .firstWhere(
-                    (url) => Track.audioUri(url) != null,
-                    orElse: () => '',
-                  )
-            : '';
-        final catObj = entry['category'] as Map<String, dynamic>?;
-        final catAttr = catObj?['attributes'] as Map<String, dynamic>?;
-        final rawGenre = catAttr?['label']?.toString();
-
-        parsed.add(
-          Track(
-            id: 'itunes_${code}_$trackId',
-            title: title,
-            artist: artist,
-            album: album,
-            coverUrl: coverUrl,
-            audioUrl: '',
-            previewUrl: previewUrl,
-            duration: Duration.zero,
-            genre: _mapGenre(rawGenre, countryCode: code),
-            moods: _inferMoods(rawGenre),
-            playCount: (limit - i) * 100000,
-            isTrendingVn: code == 'vn',
-            isTrendingGlobal: code == 'us' || code == 'gb',
-            isViralSocial: i < 10,
-            countryCode: code.toUpperCase(),
-            source: 'iTunes',
-          ),
+      final playlists = await _youtube((music) => music.searchPlaylists(query));
+      final playlist = playlists
+          .where((entry) => entry.playlistId.isNotEmpty)
+          .firstOrNull;
+      if (playlist != null) {
+        final videos = await _youtube(
+          (music) => music.getPlaylistVideos(playlist.playlistId),
         );
+        tracks = _mapMusic(videos, country: code);
       }
-      return parsed;
     } catch (_) {
-      return [];
+      // Tìm các bài hát khi playlist khu vực tạm thời không có dữ liệu.
     }
-  }
-
-  /// Lấy nhạc thịnh hành toàn cầu trọn bài từ Audius Discovery API.
-  Future<List<Track>> fetchAudiusTrending({
-    String? genre,
-    int limit = 25,
-  }) async {
-    try {
-      final queryParams = <String, dynamic>{
-        'app_name': 'SoundWaveFlutter',
-        'limit': limit,
-      };
-      if (genre != null && genre.isNotEmpty) {
-        queryParams['genre'] = genre;
+    if (tracks.isEmpty) {
+      try {
+        tracks = await _searchMusic(query, country: code);
+      } catch (_) {
+        return [];
       }
-
-      final res = await _dio.get<dynamic>(
-        '$_audiusBase/tracks/trending',
-        queryParameters: queryParams,
-      );
-      final map = _asMap(res.data);
-      final list = map?['data'] as List<dynamic>?;
-      if (list == null) return [];
-
-      return _parseAudiusList(list, isTrending: true);
-    } catch (_) {
-      return [];
     }
+    final ranked = _unique(tracks).take(limit).toList();
+    return [
+      for (var i = 0; i < ranked.length; i++)
+        ranked[i].copyWith(
+          isTrendingVn: code == 'vn',
+          isTrendingGlobal: code == 'global' || code == 'us' || code == 'gb',
+          isViralSocial: code == 'global' && i < 10,
+        ),
+    ];
   }
 
-  /// Lấy BXH Toàn cầu từ Deezer Public Chart API.
-  Future<List<Track>> fetchDeezerGlobalChart({int limit = 25}) async {
-    try {
-      final res = await _dio.get<dynamic>(
-        'https://api.deezer.com/chart/0/tracks',
-        queryParameters: {'limit': limit},
-      );
-      final map = _asMap(res.data);
-      final list = map?['data'] as List<dynamic>?;
-      if (list == null) return [];
-
-      return _parseDeezerList(list, isTrendingGlobal: true);
-    } catch (_) {
-      return [];
-    }
+  Future<List<Track>> fetchLofiTracks() async {
+    final lists = await Future.wait([
+      for (final category in _lofiQueries.entries)
+        _searchMusic(category.value, category: category.key)
+            .then((tracks) => tracks.take(6).toList())
+            .catchError((Object _) => <Track>[]),
+      _searchAudius('lofi chill indie', page: 0)
+          .then(
+            (page) => page.tracks
+                .where((track) => track.lofiCategory != null)
+                .toList(),
+          )
+          .catchError((Object _) => <Track>[]),
+    ]);
+    return _unique(lists.expand((tracks) => tracks));
   }
 
-  Future<RemoteSearchPage> searchAnySong(
+  Future<RemoteSearchPage> searchTracks(
     String query, {
     Map<String, int>? pages,
     CancelToken? cancelToken,
   }) async {
-    final requests =
-        pages ?? {'audius': 0, 'saavn': 0, 'deezer': 0, 'vn': 0, 'us': 0};
+    final requests = pages ?? {'songs': 0, 'audius': 0};
     final results = await Future.wait(
       requests.entries.map((entry) async {
-        final source = entry.key;
-        final page = entry.value;
         try {
-          final result = await (switch (source) {
+          final result = await (switch (entry.key) {
             'audius' => _searchAudius(
               query,
-              page: page,
+              page: entry.value,
               cancelToken: cancelToken,
             ),
-            'saavn' => _searchJioSaavn(
+            'videos' => _searchVideos(
               query,
-              page: page,
-              cancelToken: cancelToken,
-            ),
-            'deezer' => _searchDeezer(
+            ).then((tracks) => (tracks: tracks, hasMore: false)),
+            _ => _searchMusic(
               query,
-              page: page,
-              cancelToken: cancelToken,
-            ),
-            _ => _searchItunes(
-              query,
-              country: source,
-              page: page,
-              cancelToken: cancelToken,
-            ),
+            ).then((tracks) => (tracks: tracks, hasMore: false)),
           });
-          return (source: source, page: page, result: result);
+          return (entry: entry, page: result);
         } catch (_) {
           if (cancelToken?.isCancelled ?? false) {
             throw cancelToken!.cancelError!;
           }
-          return (source: source, page: page, result: null);
+          return (entry: entry, page: null);
         }
       }),
     );
-
+    if (cancelToken?.isCancelled ?? false) throw cancelToken!.cancelError!;
     final tracks = <Track>[];
     final nextPages = <String, int>{};
     var hasErrors = false;
-    for (final entry in results) {
-      final result = entry.result;
-      if (result == null) {
+    for (final result in results) {
+      final page = result.page;
+      if (page == null) {
         hasErrors = true;
-        nextPages[entry.source] = entry.page;
-        continue;
+        nextPages[result.entry.key] = result.entry.value;
+      } else {
+        tracks.addAll(page.tracks);
+        if (page.hasMore) nextPages[result.entry.key] = result.entry.value + 1;
       }
-      tracks.addAll(result.tracks);
-      if (result.hasMore) nextPages[entry.source] = entry.page + 1;
     }
-    if (pages == null) {
-      nextPages.addAll({'gb': 0, 'kr': 0, 'jp': 0});
-    }
-    return (tracks: tracks, nextPages: nextPages, hasErrors: hasErrors);
+    if (pages == null) nextPages['videos'] = 0;
+    return (
+      tracks: _unique(tracks),
+      nextPages: nextPages,
+      hasErrors: hasErrors,
+    );
   }
 
-  Future<Uri?> findAudiusFullAudio(Track track, CancelToken cancelToken) async {
-    Future<Uri?> match(String baseUrl) async {
+  Future<List<Track>> _searchMusic(
+    String query, {
+    String country = 'global',
+    String? category,
+  }) async {
+    final songs = await _youtube((music) => music.searchSongs(query));
+    return _mapMusic(songs, country: country, category: category);
+  }
+
+  Future<List<Track>> _searchVideos(String query) async {
+    final videos = await _youtube((music) => music.searchVideos(query));
+    return _mapMusic(videos);
+  }
+
+  Future<Track?> findRecording(Track original) async {
+    final query = '${original.title} ${original.artist}';
+    final title = VietnameseNormalizer.normalize(original.title);
+    final artist = VietnameseNormalizer.normalize(original.artist);
+    if (title.isEmpty || artist.isEmpty) return null;
+    var exact = <Track>[];
+    try {
+      final results = await _searchMusic(query);
+      exact = results
+          .where(
+            (track) =>
+                VietnameseNormalizer.normalize(track.title) == title &&
+                VietnameseNormalizer.normalize(track.artist) == artist,
+          )
+          .toList();
+    } catch (_) {
+      // Thử tìm video chính thức nếu danh mục bài hát không phản hồi.
+    }
+    if (exact.isEmpty) {
+      final youtube = YoutubeExplode();
       try {
-        final response = await _searchAudius(
-          '${track.title} ${track.artist}',
-          limit: 15,
-          cancelToken: cancelToken,
-          baseUrl: baseUrl,
-        );
-        for (final candidate in response.tracks) {
-          if (_sameRecording(track, candidate) &&
-              track.matchesDuration(candidate.duration)) {
-            final url = Track.audioUri(candidate.audioUrl);
-            if (url != null) return url;
+        final videos = await youtube.search
+            .search('$query official audio')
+            .timeout(_budget);
+        for (final video in videos) {
+          final length = video.duration;
+          if (length == null ||
+              length <= Duration.zero ||
+              length.inMinutes > 15) {
+            continue;
           }
+          final name = VietnameseNormalizer.normalize(video.title);
+          final channel = VietnameseNormalizer.normalize(video.author);
+          if (!' $name '.contains(' $title ') ||
+              !' $name $channel '.contains(' $artist ')) {
+            continue;
+          }
+          if ([
+            'cover',
+            'karaoke',
+            'reaction',
+            'sped up',
+            'slowed',
+            'remix',
+          ].any(
+            (word) =>
+                ' $name '.contains(' $word ') &&
+                !' $title '.contains(' $word '),
+          )) {
+            continue;
+          }
+          exact.add(
+            original.copyWith(
+              videoId: video.id.value,
+              coverUrl: video.thumbnails.highResUrl,
+              duration: length,
+            ),
+          );
         }
       } catch (_) {
-        // Nút còn lại vẫn có thể trả luồng của cùng bản thu.
-      }
-      return null;
-    }
-
-    return Stream.fromFutures([
-      match(_audiusDiscovery),
-      match(_audiusBase),
-    ]).firstWhere((url) => url != null, orElse: () => null);
-  }
-
-  Future<Uri?> findPreview(Track track) async {
-    final preview = track.previewUri;
-    if (preview != null) return preview;
-    return _previewRequests.putIfAbsent(track.id, () async {
-      final token = CancelToken();
-      try {
-        final query = '${track.title} ${track.artist}';
-        Future<Uri?> match(Future<_SourcePage> request) async {
-          try {
-            for (final candidate in (await request).tracks) {
-              if (_sameRecording(track, candidate) &&
-                  candidate.previewUri != null) {
-                return candidate.previewUri;
-              }
-            }
-          } catch (_) {
-            // Các nguồn còn lại vẫn có thể trả về bản nghe thử.
-          }
-          return null;
-        }
-
-        final stores = {track.countryCode.toLowerCase(), 'vn', 'us'}
-          ..remove('global');
-        final replies = Stream.fromFutures([
-          for (final country in stores)
-            match(
-              _searchItunes(
-                query,
-                country: country,
-                cancelToken: token,
-                limit: 10,
-              ),
-            ),
-          match(_searchDeezer(query, page: 0, cancelToken: token)),
-        ]);
-        return await replies
-            .firstWhere((url) => url != null, orElse: () => null)
-            .timeout(const Duration(milliseconds: 5500), onTimeout: () => null);
+        return null;
       } finally {
-        token.cancel();
-        _previewRequests.remove(track.id);
+        youtube.close();
       }
-    });
-  }
-
-  bool _sameRecording(Track track, Track candidate) {
-    final title = VietnameseNormalizer.normalize(track.title);
-    final artist = VietnameseNormalizer.normalize(track.artist);
-    return title.isNotEmpty &&
-        artist.isNotEmpty &&
-        title == VietnameseNormalizer.normalize(candidate.title) &&
-        artist == VietnameseNormalizer.normalize(candidate.artist);
-  }
-
-  Future<_SourcePage> _searchJioSaavn(
-    String query, {
-    int page = 0,
-    int limit = _searchLimit,
-    CancelToken? cancelToken,
-  }) async {
-    final res = await _dio.get<dynamic>(
-      'https://saavn.sumit.co/api/search/songs',
-      queryParameters: {'query': query, 'page': page, 'limit': limit},
-      cancelToken: cancelToken,
-    );
-    final map = _asMap(res.data);
-    final data = map?['data'] as Map<String, dynamic>?;
-    final results = data?['results'] as List<dynamic>?;
-    if (results == null) throw const FormatException('JioSaavn search');
-
-    final tracks = <Track>[];
-    for (final item in results) {
-      if (item is! Map<String, dynamic>) continue;
-      final id = item['id']?.toString();
-      final name = item['name']?.toString();
-      final durationSec = (item['duration'] as num?)?.toInt() ?? 0;
-      if (id == null || name == null) continue;
-
-      final downloadUrls = item['downloadUrl'] as List<dynamic>? ?? [];
-      String audioUrl = '';
-      for (final d in downloadUrls.reversed) {
-        if (d is Map<String, dynamic> && d['url'] != null) {
-          audioUrl = d['url'].toString();
-          break;
-        }
-      }
-      if (audioUrl.isEmpty) continue;
-
-      final images = item['image'] as List<dynamic>? ?? [];
-      String coverUrl = '';
-      for (final img in images.reversed) {
-        if (img is Map<String, dynamic> && img['url'] != null) {
-          coverUrl = img['url'].toString();
-          break;
-        }
-      }
-
-      final artistsObj = item['artists'] as Map<String, dynamic>?;
-      final primaryArtists = artistsObj?['primary'] as List<dynamic>? ?? [];
-      final names = primaryArtists
-          .whereType<Map<String, dynamic>>()
-          .map((artist) => artist['name']?.toString() ?? '')
-          .where((name) => name.isNotEmpty);
-      final artistName = names.isEmpty ? 'Unknown' : names.join(', ');
-
-      final albumObj = item['album'] as Map<String, dynamic>?;
-      final albumName = albumObj?['name']?.toString() ?? 'Single';
-
-      tracks.add(
-        Track(
-          id: 'saavn_$id',
-          title: name,
-          artist: artistName,
-          album: albumName,
-          coverUrl: coverUrl,
-          audioUrl: audioUrl,
-          duration: Duration(seconds: durationSec),
-          genre: _mapGenre(item['language']?.toString()),
-          moods: const [MoodType.happy],
-          playCount: (item['playCount'] as num?)?.toInt() ?? 50000,
-          countryCode: 'GLOBAL',
-          source: 'JioSaavn',
+    }
+    if (exact.isEmpty) return null;
+    if (original.duration.inSeconds > 60) {
+      exact.sort(
+        (a, b) => (a.duration - original.duration).abs().compareTo(
+          (b.duration - original.duration).abs(),
         ),
       );
     }
-    final total = (data?['total'] as num?)?.toInt();
-    return (
-      tracks: tracks,
-      hasMore:
-          results.isNotEmpty &&
-          (total == null
-              ? results.length >= limit
-              : (page + 1) * limit < total),
+    final found = exact.first;
+    return original.copyWith(
+      videoId: found.videoId,
+      coverUrl: found.coverUrl.isEmpty ? original.coverUrl : found.coverUrl,
+      duration: found.duration,
+      audioUrl: '',
+      source: 'YouTube Music',
     );
   }
 
-  Future<_SourcePage> _searchItunes(
-    String query, {
-    required String country,
-    int page = 0,
-    int limit = _itunesLimit,
-    CancelToken? cancelToken,
-  }) async {
-    Future<List<dynamic>> request(int count, int offset) async {
-      final res = await _dio.get<dynamic>(
-        'https://itunes.apple.com/search',
-        queryParameters: {
-          'term': query,
-          'media': 'music',
-          'entity': 'song',
-          'country': country,
-          'limit': count,
-          'offset': offset,
-        },
-        cancelToken: cancelToken,
-      );
-      final items = _asMap(res.data)?['results'] as List<dynamic>?;
-      if (items == null) throw const FormatException('iTunes search');
-      return items;
-    }
-
-    String fingerprint(List<dynamic> items) => items
-        .whereType<Map<String, dynamic>>()
-        .map((item) => item['trackId'])
-        .join(',');
-
-    final key = (query, country);
-    final offset = page * limit;
-    final previous = _itunesPages[key];
-    var needsWindow = page > 0 && (previous?.needsWindow ?? false);
-    var items = needsWindow ? <dynamic>[] : await request(limit, offset);
-    if (page > 0 && items.isNotEmpty && fingerprint(items) == previous?.first) {
-      needsWindow = true;
-    }
-    if (needsWindow) {
-      // Apple c? th? b? qua offset. L?y ph?n ti?p theo t? c?a s? t?i ?a 200.
-      final window = await request((offset + limit).clamp(limit, 200), 0);
-      items = window.skip(offset).take(limit).toList();
-    }
-    if (limit == _itunesLimit && (page == 0 || needsWindow)) {
-      if (!_itunesPages.containsKey(key) && _itunesPages.length >= 128) {
-        _itunesPages.remove(_itunesPages.keys.first);
-      }
-      _itunesPages[key] = (
-        first: page == 0 ? fingerprint(items) : previous?.first ?? '',
-        needsWindow: needsWindow,
-      );
-    }
-
+  List<Track> _mapMusic(
+    Iterable<Object?> items, {
+    String country = 'global',
+    String? category,
+  }) {
     final tracks = <Track>[];
     for (final item in items) {
-      if (item is! Map<String, dynamic>) continue;
-      final title = item['trackName']?.toString();
-      final artist = item['artistName']?.toString();
-      if (title == null || artist == null) continue;
-
-      final cover = (item['artworkUrl100']?.toString() ?? '').replaceAll(
-        '100x100bb',
-        '600x600bb',
-      );
-      final trackId = item['trackId']?.toString() ?? title.hashCode.toString();
-      final durMs = (item['trackTimeMillis'] as num?)?.toInt() ?? 0;
-      final rawGenre = item['primaryGenreName']?.toString();
-
+      final info = switch (item) {
+        SongDetailed s => (
+          s.videoId,
+          s.name,
+          s.artist.name,
+          s.album?.name,
+          s.duration,
+          s.thumbnails,
+        ),
+        VideoDetailed v => (
+          v.videoId,
+          v.name,
+          v.artist.name,
+          null,
+          v.duration,
+          v.thumbnails,
+        ),
+        _ => null,
+      };
+      if (info == null) continue;
+      final (videoId, title, artist, album, seconds, thumbnails) = info;
+      if (!RegExp(r'^[\w-]{11}$').hasMatch(videoId) ||
+          title.trim().isEmpty ||
+          seconds == null ||
+          seconds <= 0) {
+        continue;
+      }
+      final genre = _genre('$title ${album ?? ''}', country, category);
       tracks.add(
         Track(
-          id: 'itunes_search_${country}_$trackId',
+          id: 'ytm_$videoId',
+          videoId: videoId,
           title: title,
           artist: artist,
-          album: item['collectionName']?.toString() ?? 'Single',
-          coverUrl: cover,
+          album: album ?? 'YouTube Music',
+          coverUrl: _cover(thumbnails, videoId),
           audioUrl: '',
-          previewUrl: item['previewUrl']?.toString() ?? '',
-          duration: Duration(milliseconds: durMs),
-          genre: _mapGenre(rawGenre, countryCode: country),
-          moods: _inferMoods(rawGenre),
+          duration: Duration(seconds: seconds),
+          genre: genre,
+          moods: _moods(genre),
+          lofiCategory:
+              category ?? (genre == MusicGenre.lofi ? 'Lo-fi Chill' : null),
           countryCode: country.toUpperCase(),
-          source: 'iTunes',
+          source: 'YouTube Music',
         ),
       );
     }
-    return (
-      tracks: tracks,
-      hasMore: items.length >= limit && (!needsWindow || offset + limit < 200),
-    );
+    return tracks;
   }
 
-  Future<_SourcePage> _searchAudius(
-    String query, {
-    int page = 0,
-    int limit = _searchLimit,
-    CancelToken? cancelToken,
-    String baseUrl = _audiusBase,
-  }) async {
-    final res = await _dio.get<dynamic>(
-      '$baseUrl/tracks/search',
-      queryParameters: {
-        'query': query,
-        'app_name': 'SoundWaveFlutter',
-        'limit': limit,
-        'offset': page * limit,
-      },
-      cancelToken: cancelToken,
-    );
-    final list = _asMap(res.data)?['data'] as List<dynamic>?;
-    if (list == null) throw const FormatException('Audius search');
-    return (
-      tracks: _parseAudiusList(list, isTrending: false, baseUrl: baseUrl),
-      hasMore: list.length >= limit,
-    );
+  String _cover(List<ThumbnailFull> thumbnails, String videoId) {
+    if (thumbnails.isEmpty) {
+      return 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+    }
+    final best = thumbnails.reduce((a, b) => a.width >= b.width ? a : b);
+    final url = Uri.tryParse(best.url);
+    if (url?.host == 'lh3.googleusercontent.com') {
+      return '${best.url.split('=').first}=w600-h600-l90-rj';
+    }
+    return best.url;
   }
 
-  Future<_SourcePage> _searchDeezer(
+  Future<_TrackPage> _searchAudius(
     String query, {
     required int page,
     CancelToken? cancelToken,
   }) async {
-    final res = await _dio.get<dynamic>(
-      'https://api.deezer.com/search',
-      queryParameters: {
-        'q': query,
-        'limit': _searchLimit,
-        'index': page * _searchLimit,
-      },
-      cancelToken: cancelToken,
-    );
-    final map = _asMap(res.data);
-    final list = map?['data'] as List<dynamic>?;
-    if (list == null) throw const FormatException('Deezer search');
-    return (
-      tracks: _parseDeezerList(list, isTrendingGlobal: false),
-      hasMore: list.isNotEmpty && map?['next'] != null,
-    );
+    List? items;
+    var base = _audius;
+    for (final host in [_audius, _audiusGateway]) {
+      try {
+        final response = await _dio.get<dynamic>(
+          '$host/tracks/search',
+          queryParameters: {
+            'query': query,
+            'app_name': 'SoundWaveFlutter',
+            'limit': _pageSize,
+            'offset': page * _pageSize,
+          },
+          options: Options(receiveTimeout: const Duration(seconds: 5)),
+          cancelToken: cancelToken,
+        );
+        final map = response.data is String
+            ? jsonDecode(response.data as String)
+            : response.data;
+        if (map is Map && map['data'] is List) {
+          items = map['data'] as List;
+          base = host;
+          break;
+        }
+      } catch (_) {
+        if (cancelToken?.isCancelled ?? false) rethrow;
+      }
+    }
+    if (items == null) throw const FormatException('Audius search');
+    final tracks = <Track>[];
+    for (final item in items.whereType<Map<String, dynamic>>()) {
+      final id = item['id']?.toString();
+      final title = item['title']?.toString();
+      final duration = (item['duration'] as num?)?.toInt() ?? 0;
+      final genre = _genre(item['genre']?.toString() ?? '', 'global', null);
+      if (id == null ||
+          title == null ||
+          duration <= 0 ||
+          item['is_streamable'] == false ||
+          (genre != MusicGenre.lofi && genre != MusicGenre.indie)) {
+        continue;
+      }
+      final artist = item['user'] as Map?;
+      final artwork = item['artwork'] as Map?;
+      tracks.add(
+        Track(
+          id: 'audius_$id',
+          title: title,
+          artist: artist?['name']?.toString() ?? 'Audius',
+          album: 'Audius',
+          coverUrl:
+              artwork?['480x480']?.toString() ??
+              artwork?['150x150']?.toString() ??
+              '',
+          audioUrl: '$base/tracks/$id/stream?app_name=SoundWaveFlutter',
+          duration: Duration(seconds: duration),
+          genre: genre,
+          moods: _moods(genre),
+          lofiCategory: genre == MusicGenre.lofi ? 'Lo-fi Chill' : null,
+          playCount: (item['play_count'] as num?)?.toInt() ?? 0,
+          source: 'Audius',
+        ),
+      );
+    }
+    return (tracks: tracks, hasMore: items.length >= _pageSize);
   }
 
-  /// Tự động lấy lời bài hát đồng bộ `.lrc` thật từ LRCLIB.
-  Future<String?> fetchSyncedLyrics(String title, String artist) async {
-    try {
-      final res = await _dio.get<dynamic>(
-        'https://lrclib.net/api/get',
-        queryParameters: {'track_name': title, 'artist_name': artist},
-      );
-      final map = _asMap(res.data);
-      final synced = map?['syncedLyrics']?.toString();
-      if (synced != null && synced.trim().isNotEmpty) {
-        return synced;
+  Future<String?> fetchSyncedLyrics(Track track) async {
+    final id = track.videoId;
+    if (id != null) {
+      try {
+        final lyrics = await _youtube((music) => music.getTimedLyrics(id));
+        final lines = <String>[];
+        for (final line in lyrics?.timedLyricsData ?? <TimedLyricsData>[]) {
+          final text = line.lyricLine?.trim();
+          final start = line.cueRange?.startTimeMilliseconds;
+          if (text == null || text.isEmpty || start == null || start < 0) {
+            continue;
+          }
+          final minutes = (start ~/ 60000).toString().padLeft(2, '0');
+          final seconds = (start ~/ 1000 % 60).toString().padLeft(2, '0');
+          final fraction = (start % 1000).toString().padLeft(3, '0');
+          lines.add('[$minutes:$seconds.$fraction]$text');
+        }
+        if (lines.isNotEmpty) return lines.join('\n');
+      } catch (_) {
+        // LRCLIB có thể có lời đồng bộ cho bản thu này.
       }
-      return null;
+    }
+    try {
+      final response = await _dio.get<dynamic>(
+        'https://lrclib.net/api/get',
+        queryParameters: {
+          'track_name': track.title,
+          'artist_name': track.artist,
+          if (track.duration > Duration.zero)
+            'duration': track.duration.inSeconds,
+        },
+      );
+      final map = response.data;
+      return map is Map ? map['syncedLyrics'] as String? : null;
     } catch (_) {
       return null;
     }
   }
 
-  List<Track> _parseAudiusList(
-    List<dynamic> list, {
-    required bool isTrending,
-    String baseUrl = _audiusBase,
-  }) {
-    final parsed = <Track>[];
-    for (final item in list) {
-      if (item is! Map<String, dynamic>) continue;
-      final id = item['id']?.toString();
-      final title = item['title']?.toString();
-      final user = item['user'] as Map<String, dynamic>?;
-      final artist = user?['name']?.toString() ?? 'Audius Artist';
-      final artwork = item['artwork'] as Map<String, dynamic>?;
-      final coverUrl =
-          artwork?['480x480']?.toString() ??
-          artwork?['150x150']?.toString() ??
-          '';
-      final durationSec = (item['duration'] as num?)?.toInt() ?? 0;
-      final rawGenre = item['genre']?.toString();
-
-      if (id != null && title != null && item['is_streamable'] != false) {
-        final mappedGenre = _mapGenre(rawGenre);
-        parsed.add(
-          Track(
-            id: 'audius_$id',
-            title: title,
-            artist: artist,
-            album: item['mood']?.toString() ?? 'Audius',
-            coverUrl: coverUrl,
-            audioUrl: '$baseUrl/tracks/$id/stream?app_name=SoundWaveFlutter',
-            duration: Duration(seconds: durationSec),
-            genre: mappedGenre,
-            moods: _inferMoods(rawGenre),
-            playCount: (item['play_count'] as num?)?.toInt() ?? 10000,
-            isTrendingGlobal: isTrending,
-            lofiCategory: mappedGenre == MusicGenre.lofi ? 'Lo-fi Chill' : null,
-            countryCode: 'GLOBAL',
-            source: 'Audius',
-          ),
-        );
-      }
-    }
-    return parsed;
+  List<Track> _unique(Iterable<Track> tracks) {
+    final seen = <String>{};
+    return [
+      for (final track in tracks)
+        if (seen.add(track.id)) track,
+    ];
   }
 
-  List<Track> _parseDeezerList(
-    List<dynamic> list, {
-    required bool isTrendingGlobal,
-  }) {
-    final parsed = <Track>[];
-    for (final item in list) {
-      if (item is! Map<String, dynamic>) continue;
-      final id = item['id']?.toString();
-      final title = item['title']?.toString();
-      final artistObj = item['artist'] as Map<String, dynamic>?;
-      final artist = artistObj?['name']?.toString() ?? 'Unknown';
-      final albumObj = item['album'] as Map<String, dynamic>?;
-      final album = albumObj?['title']?.toString() ?? 'Single';
-      final coverUrl =
-          albumObj?['cover_big']?.toString() ??
-          albumObj?['cover_medium']?.toString() ??
-          '';
-      final durationSec = (item['duration'] as num?)?.toInt() ?? 0;
-
-      if (id != null && title != null) {
-        parsed.add(
-          Track(
-            id: 'deezer_$id',
-            title: title,
-            artist: artist,
-            album: album,
-            coverUrl: coverUrl,
-            audioUrl: '',
-            previewUrl: item['preview']?.toString() ?? '',
-            duration: Duration(seconds: durationSec),
-            genre: MusicGenre.usUk,
-            moods: const [MoodType.happy],
-            playCount: (item['rank'] as num?)?.toInt() ?? 50000,
-            isTrendingGlobal: isTrendingGlobal,
-            countryCode: 'GLOBAL',
-            source: 'Deezer',
-          ),
-        );
-      }
-    }
-    return parsed;
-  }
-
-  MusicGenre _mapGenre(String? raw, {String? countryCode}) {
-    final g = (raw ?? '').toLowerCase();
-    if (g.contains('lo-fi') || g.contains('lofi') || g.contains('ambient')) {
+  MusicGenre _genre(String value, String country, String? category) {
+    final text = VietnameseNormalizer.normalize(value);
+    if (category != null ||
+        RegExp(r'\b(lo fi|lofi|ambient)\b').hasMatch(text)) {
       return MusicGenre.lofi;
     }
-    if (g.contains('hip-hop') || g.contains('rap')) return MusicGenre.rapHipHop;
-    if (g.contains('electronic') || g.contains('dance') || g.contains('edm')) {
-      return MusicGenre.edm;
-    }
-    if (g.contains('indie') || g.contains('alternative')) {
+    if (RegExp(r'\b(indie|alternative)\b').hasMatch(text)) {
       return MusicGenre.indie;
     }
-    if (g.contains('k-pop') || countryCode == 'kr') return MusicGenre.kPop;
-    if (g.contains('v-pop') || countryCode == 'vn') return MusicGenre.vPop;
-    if (g.contains('ballad') || g.contains('r&b') || g.contains('soul')) {
-      return MusicGenre.ballad;
+    if (RegExp(r'\b(hip hop|hiphop|rap)\b').hasMatch(text)) {
+      return MusicGenre.rapHipHop;
     }
+    if (RegExp(r'\b(electronic|edm|dance)\b').hasMatch(text)) {
+      return MusicGenre.edm;
+    }
+    if (text.contains('ballad')) return MusicGenre.ballad;
+    if (country == 'kr' || text.contains('k pop')) return MusicGenre.kPop;
+    if (country == 'vn' || text.contains('v pop')) return MusicGenre.vPop;
     return MusicGenre.usUk;
   }
 
-  List<MoodType> _inferMoods(String? raw) {
-    final g = (raw ?? '').toLowerCase();
-    if (g.contains('lo-fi') || g.contains('ambient') || g.contains('study')) {
-      return const [MoodType.focus, MoodType.sleep];
-    }
-    if (g.contains('electronic') ||
-        g.contains('dance') ||
-        g.contains('hip-hop')) {
-      return const [MoodType.workout, MoodType.happy];
-    }
-    if (g.contains('ballad') || g.contains('acoustic') || g.contains('indie')) {
-      return const [MoodType.reflective];
-    }
-    return const [MoodType.happy];
-  }
-
-  Map<String, dynamic>? _asMap(dynamic data) {
-    if (data is Map<String, dynamic>) return data;
-    if (data is String && data.isNotEmpty) {
-      final decoded = jsonDecode(data);
-      if (decoded is Map<String, dynamic>) return decoded;
-    }
-    return null;
-  }
+  List<MoodType> _moods(MusicGenre genre) => switch (genre) {
+    MusicGenre.lofi => const [MoodType.focus, MoodType.sleep],
+    MusicGenre.indie || MusicGenre.ballad => const [MoodType.reflective],
+    MusicGenre.rapHipHop ||
+    MusicGenre.edm => const [MoodType.workout, MoodType.happy],
+    _ => const [MoodType.happy],
+  };
 }

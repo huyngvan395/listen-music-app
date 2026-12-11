@@ -185,7 +185,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     const SizedBox(height: 22),
 
-                    // BXH Theo Quốc Gia (Dữ liệu thật từ Apple Music / iTunes RSS)
+                    // Bảng xếp hạng YouTube Music theo khu vực
                     const _SectionHeader(title: 'Bảng xếp hạng theo Quốc gia'),
                     SizedBox(
                       height: 44,

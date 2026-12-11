@@ -26,7 +26,9 @@ Future<void> main() async {
   };
   final repository = container.read(musicRepositoryProvider);
   audioHandler.resolveAudio = repository.resolveAudio;
-  audioHandler.findPreview = repository.findPreview;
+  audioHandler.preloadAudio = repository.preloadAudio;
+  audioHandler.onAudioLoaded = repository.confirmAudio;
+  audioHandler.onAudioRejected = repository.rejectAudio;
 
   runApp(
     UncontrolledProviderScope(

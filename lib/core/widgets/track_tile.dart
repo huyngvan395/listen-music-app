@@ -28,6 +28,13 @@ class TrackTile extends ConsumerWidget {
     final isFavorite = ref.watch(
       favoritesProvider.select((ids) => ids.contains(track.id)),
     );
+    final duration = track.duration;
+    final subtitle = [
+      if (duration > Duration.zero)
+        '${duration.inMinutes.toString().padLeft(2, '0')}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+      track.artist,
+      track.genre.label,
+    ].join(' • ');
 
     return ListTile(
       onTap: onTap,
@@ -82,7 +89,7 @@ class TrackTile extends ConsumerWidget {
         ),
       ),
       subtitle: Text(
-        '${track.artist} • ${track.genre.label}',
+        subtitle,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(

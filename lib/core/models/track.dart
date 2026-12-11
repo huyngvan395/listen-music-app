@@ -34,7 +34,7 @@ class Track {
   final String album;
   final String coverUrl;
   final String audioUrl;
-  final String previewUrl;
+  final String? videoId;
   final Duration duration;
   final MusicGenre genre;
   final List<MoodType> moods;
@@ -47,11 +47,11 @@ class Track {
   final String countryCode;
   final String source;
 
-  bool get needsFullAudio =>
-      audioUrl.isEmpty || source == 'iTunes' || source == 'Deezer';
+  Uri? get audiusStream => source == 'Audius' && id.startsWith('audius_')
+      ? audioUri(audioUrl)
+      : null;
 
-  Uri? get previewUri =>
-      audioUri(previewUrl) ?? (needsFullAudio ? audioUri(audioUrl) : null);
+  bool get hasStreamIdentity => videoId != null || audiusStream != null;
 
   static Uri? audioUri(String value) {
     final uri = Uri.tryParse(value);
@@ -62,16 +62,6 @@ class Track {
         : null;
   }
 
-  bool matchesDuration(Duration candidate) {
-    if (duration == Duration.zero) return candidate.inSeconds > 35;
-    if (duration.inSeconds > 45 && candidate.inSeconds <= 35) return false;
-    final tolerance = (duration.inMilliseconds * 0.12).clamp(
-      12000,
-      double.infinity,
-    );
-    return (candidate - duration).inMilliseconds.abs() <= tolerance;
-  }
-
   const Track({
     required this.id,
     required this.title,
@@ -79,7 +69,7 @@ class Track {
     required this.album,
     required this.coverUrl,
     required this.audioUrl,
-    this.previewUrl = '',
+    this.videoId,
     required this.duration,
     required this.genre,
     this.moods = const [],
@@ -100,7 +90,7 @@ class Track {
     String? album,
     String? coverUrl,
     String? audioUrl,
-    String? previewUrl,
+    String? videoId,
     Duration? duration,
     MusicGenre? genre,
     List<MoodType>? moods,
@@ -120,7 +110,7 @@ class Track {
       album: album ?? this.album,
       coverUrl: coverUrl ?? this.coverUrl,
       audioUrl: audioUrl ?? this.audioUrl,
-      previewUrl: previewUrl ?? this.previewUrl,
+      videoId: videoId ?? this.videoId,
       duration: duration ?? this.duration,
       genre: genre ?? this.genre,
       moods: moods ?? this.moods,
@@ -143,7 +133,7 @@ class Track {
       'album': album,
       'coverUrl': coverUrl,
       'audioUrl': audioUrl,
-      'previewUrl': previewUrl,
+      'videoId': videoId,
       'durationMs': duration.inMilliseconds,
       'genre': genre.name,
       'moods': moods.map((m) => m.name).toList(),
@@ -159,15 +149,19 @@ class Track {
   }
 
   factory Track.fromJson(Map<String, dynamic> json) {
+    final id = json['id'] as String;
+    final source = json['source'] as String? ?? 'Audius';
     return Track(
-      id: json['id'] as String,
+      id: id,
       title: json['title'] as String,
       artist: json['artist'] as String,
       album: json['album'] as String? ?? 'Single',
       coverUrl: json['coverUrl'] as String,
-      audioUrl: json['audioUrl'] as String,
-      previewUrl: json['previewUrl'] as String? ?? '',
-      duration: Duration(milliseconds: json['durationMs'] as int? ?? 180000),
+      audioUrl: source == 'Audius' && id.startsWith('audius_')
+          ? json['audioUrl'] as String? ?? ''
+          : '',
+      videoId: json['videoId'] as String?,
+      duration: Duration(milliseconds: json['durationMs'] as int? ?? 0),
       genre: MusicGenre.values.firstWhere(
         (g) => g.name == json['genre'],
         orElse: () => MusicGenre.vPop,
@@ -187,7 +181,7 @@ class Track {
       isViralSocial: json['isViralSocial'] as bool? ?? false,
       lofiCategory: json['lofiCategory'] as String?,
       countryCode: json['countryCode'] as String? ?? 'GLOBAL',
-      source: json['source'] as String? ?? 'Audius',
+      source: source,
     );
   }
 

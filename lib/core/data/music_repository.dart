@@ -52,54 +52,49 @@ class MusicRepository {
 
   List<Track> _liveCatalogCache = [];
   final Map<String, List<Track>> _countryCache = {};
+  Future<List<Track>>? _catalogRequest;
 
   MusicRepository({required Dio dio, required SharedPreferences prefs})
     : _remote = RemoteMusicService(dio),
       _prefs = prefs {
-    _fullAudioResolver = FullAudioResolver(dio, _remote);
+    _fullAudioResolver = FullAudioResolver(_remote);
   }
 
-  /// Fetch toàn bộ nhạc THẬT thịnh hành & theo từng quốc gia (VN, US, KR, JP, GB, Global).
-  /// Chỉ fallback về CuratedCatalog nếu thiết bị hoàn toàn mất mạng.
-  Future<List<Track>> getAllTracks({bool forceRefresh = false}) async {
+  Future<List<Track>> getAllTracks({bool forceRefresh = false}) {
     if (_liveCatalogCache.isNotEmpty && !forceRefresh) {
-      return _liveCatalogCache;
+      return Future.value(_liveCatalogCache);
     }
+    return _catalogRequest ??= _loadCatalog(forceRefresh).whenComplete(() {
+      _catalogRequest = null;
+    });
+  }
 
+  Future<List<Track>> _loadCatalog(bool forceRefresh) async {
     final results = await Future.wait([
-      _remote.fetchCountryTopTracks('vn', limit: 25),
-      _remote.fetchCountryTopTracks('us', limit: 20),
-      _remote.fetchCountryTopTracks('kr', limit: 20),
-      _remote.fetchCountryTopTracks('jp', limit: 15),
-      _remote.fetchCountryTopTracks('gb', limit: 15),
-      _remote.fetchAudiusTrending(limit: 20),
-      _remote.fetchAudiusTrending(genre: 'Lo-Fi', limit: 15),
-      _remote.fetchDeezerGlobalChart(limit: 20),
+      getCountryChart('vn', forceRefresh: forceRefresh),
+      getCountryChart('global', forceRefresh: forceRefresh),
+      _remote.fetchLofiTracks(),
+      _remote.fetchHomeTracks(),
     ]);
 
-    _countryCache['vn'] = results[0];
-    _countryCache['us'] = results[1];
-    _countryCache['kr'] = results[2];
-    _countryCache['jp'] = results[3];
-    _countryCache['gb'] = results[4];
-
-    final combined = <Track>[];
-    final seenIds = <String>{};
-    for (final list in results) {
-      for (final track in list) {
-        if (seenIds.add(track.id)) {
-          combined.add(track);
-        }
-      }
+    final all = <String, Track>{};
+    for (final track in results.expand((tracks) => tracks)) {
+      final old = all[track.id];
+      all[track.id] = old == null
+          ? track
+          : old.copyWith(
+              isTrendingVn: old.isTrendingVn || track.isTrendingVn,
+              isTrendingGlobal: old.isTrendingGlobal || track.isTrendingGlobal,
+              isViralSocial: old.isViralSocial || track.isViralSocial,
+              lofiCategory: old.lofiCategory ?? track.lofiCategory,
+            );
     }
-
-    if (combined.isNotEmpty) {
-      _liveCatalogCache = combined;
-      return _liveCatalogCache;
-    }
-
-    // Fallback ngoại tuyến
-    return CuratedCatalog.tracks;
+    if (all.isNotEmpty) _liveCatalogCache = all.values.toList();
+    return _liveCatalogCache.isNotEmpty
+        ? _liveCatalogCache
+        : _savedTracks.values
+              .where((track) => track.hasStreamIdentity)
+              .toList();
   }
 
   /// Lấy BXH theo mã quốc gia ('vn', 'us', 'kr', 'jp', 'gb').
@@ -116,7 +111,7 @@ class MusicRepository {
       _countryCache[code] = tracks;
       return tracks;
     }
-    return const [];
+    return _countryCache[code] ?? const [];
   }
 
   Future<List<Track>> getTrendingVn() async {
@@ -143,10 +138,12 @@ class MusicRepository {
 
   Future<List<Track>> getLofiTracks({String? category}) async {
     final all = await getAllTracks();
-    final lofi = all.where((t) => t.genre == MusicGenre.lofi).toList();
-    if (lofi.isNotEmpty) return lofi;
-    return CuratedCatalog.tracks
-        .where((t) => t.genre == MusicGenre.lofi)
+    return all
+        .where(
+          (track) =>
+              track.lofiCategory != null &&
+              (category == null || track.lofiCategory == category),
+        )
         .toList();
   }
 
@@ -161,23 +158,24 @@ class MusicRepository {
     if (track.lrcLyrics != null && track.lrcLyrics!.trim().isNotEmpty) {
       return track.lrcLyrics;
     }
-    return _remote.fetchSyncedLyrics(track.title, track.artist);
+    return _remote.fetchSyncedLyrics(track);
   }
 
-  Future<ResolvedAudio?> resolveAudio(
-    Track track, {
-    required bool fullOnly,
-    Uri? rejectedUrl,
-  }) => _fullAudioResolver.resolve(
-    track,
-    fullOnly: fullOnly,
-    rejectedUrl: rejectedUrl,
-  );
+  Stream<ResolvedAudio> resolveAudio(Track track) =>
+      _fullAudioResolver.resolve(track);
 
-  Future<Uri?> findPreview(Track track) => _remote.findPreview(track);
+  Future<void> preloadAudio(Track track) => _fullAudioResolver.preload(track);
+
+  void confirmAudio(Track track, ResolvedAudio source) =>
+      _fullAudioResolver.confirm(track, source);
+
+  void rejectAudio(ResolvedAudio source) => _fullAudioResolver.reject(source);
 
   SmartSearchResult localSearch(String query) {
-    final tracks = _rankTracks(query, getKnownTracks());
+    final tracks = _rankTracks(
+      query,
+      getKnownTracks().where((track) => track.hasStreamIdentity),
+    );
     return _searchResult(tracks, _matchingPlaylists(query));
   }
 
@@ -199,7 +197,7 @@ class MusicRepository {
         ];
     final pages = await Future.wait(
       queries.map((term) {
-        return _remote.searchAnySong(
+        return _remote.searchTracks(
           term,
           pages: previous?.nextPages[term],
           cancelToken: cancelToken,
@@ -211,7 +209,7 @@ class MusicRepository {
     final tracks = previous == null
         ? _rankTracks(trimmed, [
             ...online,
-            ...getKnownTracks(),
+            ...getKnownTracks().where((track) => track.hasStreamIdentity),
           ], onlineIds: online.map((track) => track.id).toSet())
         : _deduplicate([
             ...previous.tracks,
@@ -245,17 +243,11 @@ class MusicRepository {
         byRecording[key] = track;
         continue;
       }
-      final (primary, other) = old.needsFullAudio && !track.needsFullAudio
+      final (primary, other) = old.videoId == null && track.videoId != null
           ? (track, old)
           : (old, track);
-      final otherHasBetterCover =
-          primary.coverUrl.isEmpty ||
-          (!primary.coverUrl.contains('600x600bb') &&
-              other.coverUrl.contains('600x600bb'));
       byRecording[key] = primary.copyWith(
-        coverUrl: otherHasBetterCover ? other.coverUrl : primary.coverUrl,
-        previewUrl: (primary.previewUri ?? other.previewUri)?.toString(),
-        duration: primary.duration == Duration.zero ? other.duration : null,
+        coverUrl: primary.coverUrl.isEmpty ? other.coverUrl : null,
       );
     }
     return byRecording.values.toList();
@@ -294,9 +286,6 @@ class MusicRepository {
     scored.sort((a, b) {
       final relevance = b.score.compareTo(a.score);
       if (relevance != 0) return relevance;
-      if (a.track.needsFullAudio != b.track.needsFullAudio) {
-        return a.track.needsFullAudio ? 1 : -1;
-      }
       return a.order.compareTo(b.order);
     });
     return scored.map((entry) => entry.track).toList();
@@ -331,15 +320,20 @@ class MusicRepository {
 
   List<Track> getKnownTracks() {
     return {
-      ..._savedTracks,
-      for (final track in _liveCatalogCache) track.id: track,
       for (final track in CuratedCatalog.tracks) track.id: track,
+      for (final country in _countryCache.values)
+        for (final track in country) track.id: track,
+      for (final track in _liveCatalogCache) track.id: track,
+      ..._savedTracks,
     }.values.toList();
   }
 
   Future<void> rememberTrack(Track track) async {
-    final preview = track.previewUri ?? _savedTracks[track.id]?.previewUri;
-    _savedTracks[track.id] = track.copyWith(previewUrl: preview?.toString());
+    final saved = _savedTracks[track.id];
+    _savedTracks[track.id] =
+        !track.hasStreamIdentity && saved?.hasStreamIdentity == true
+        ? saved!
+        : track;
     final storedIds = {
       ...getFavoriteIds(),
       ...getRecentTrackIds(),
@@ -431,7 +425,36 @@ class MusicRepository {
         }
       }
     }
-    return [...userPlaylists, ...CuratedCatalog.defaultPlaylists];
+    return [
+      ...userPlaylists,
+      for (final playlist in CuratedCatalog.defaultPlaylists)
+        _livePlaylist(playlist),
+    ];
+  }
+
+  Playlist _livePlaylist(Playlist playlist) {
+    final tracks = _liveCatalogCache
+        .where(
+          (track) => switch (playlist.id) {
+            'pl_vn_top' => track.isTrendingVn,
+            'pl_global' => track.isTrendingGlobal,
+            'pl_lofi_focus' => track.lofiCategory != null,
+            'pl_indie_chill' =>
+              track.genre == MusicGenre.indie ||
+                  track.genre == MusicGenre.ballad,
+            _ => false,
+          },
+        )
+        .take(25)
+        .toList();
+    return tracks.isEmpty
+        ? playlist
+        : playlist.copyWith(
+            coverUrl: tracks.first.coverUrl.isEmpty
+                ? null
+                : tracks.first.coverUrl,
+            trackIds: tracks.map((track) => track.id).toList(),
+          );
   }
 
   Future<Playlist> createPlaylist(

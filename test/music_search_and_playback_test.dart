@@ -1,40 +1,51 @@
 import 'dart:async';
 
+import 'package:dart_ytmusic_api/types.dart';
+import 'package:dart_ytmusic_api/yt_music.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:listen_music_app/core/audio/app_audio_handler.dart';
 import 'package:listen_music_app/core/data/full_audio_resolver.dart';
-import 'package:listen_music_app/core/data/music_repository.dart';
 import 'package:listen_music_app/core/data/remote_music_service.dart';
 import 'package:listen_music_app/core/models/resolved_audio.dart';
 import 'package:listen_music_app/core/models/track.dart';
-import 'package:listen_music_app/core/utils/vietnamese_normalizer.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-const _catalogTrack = Track(
-  id: 'apple_track',
+const _song = Track(
+  id: 'ytm_abcdefghijk',
+  videoId: 'abcdefghijk',
   title: 'Đường Về',
   artist: 'An',
   album: 'Single',
   coverUrl: '',
-  audioUrl: 'https://example.test/preview.m4a',
-  duration: Duration(minutes: 3),
+  audioUrl: '',
+  duration: Duration(seconds: 225),
   genre: MusicGenre.vPop,
-  source: 'iTunes',
+  source: 'YouTube Music',
 );
-final _short = Uri.parse('https://example.test/short.m4a');
-final _full = Uri.parse('https://example.test/full.m4a');
-final _preview = Uri.parse(_catalogTrack.audioUrl);
-final _fullAudio = ResolvedAudio(url: _full, isFullTrack: true);
+
+final _direct = Uri.parse('https://example.test/full.m4a');
+final _hls = Uri.parse('https://example.test/playlist.m3u8');
+final _other = Uri.parse('https://example.test/another.m4a');
+
+ResolvedAudio _audio(Track track, Uri url, {bool hls = false}) => ResolvedAudio(
+  track: track,
+  url: url,
+  isHls: hls,
+  headers: FullAudioResolver.playbackHeaders,
+);
 
 class _TestPlayer extends AudioPlayer {
-  final loaded = <Uri>[];
+  final loaded = <UriAudioSource>[];
+  final errors = StreamController<PlayerException>.broadcast();
   int playCount = 0;
-  bool _playing = false;
+  int? errorCode;
+  Duration directDuration = const Duration(seconds: 225);
 
   @override
-  bool get playing => _playing;
+  Stream<PlayerException> get errorStream => errors.stream;
 
   @override
   Future<Duration?> setAudioSource(
@@ -43,435 +54,389 @@ class _TestPlayer extends AudioPlayer {
     int? initialIndex,
     Duration? initialPosition,
   }) async {
-    final uri = switch (audioSource) {
-      ClippingAudioSource(:final child) => child.uri,
-      UriAudioSource(:final uri) => uri,
-      _ => throw StateError('unexpected audio source'),
-    };
-    loaded.add(uri);
-    return Duration(seconds: uri == _short || uri == _preview ? 30 : 182);
+    final source = audioSource as UriAudioSource;
+    loaded.add(source);
+    if (source.uri == _direct && errorCode != null) {
+      throw PlayerException(errorCode!, 'Opening the audio URL failed', 0);
+    }
+    if (source.uri == _direct) return directDuration;
+    return const Duration(seconds: 225);
   }
 
   @override
-  Future<void> stop() => pause();
+  Future<void> stop() async {}
 
   @override
-  Future<void> pause() async {
-    _playing = false;
-  }
+  Future<void> pause() async {}
 
   @override
   Future<void> setSpeed(double speed) async {}
 
   @override
   Future<void> play() async {
-    _playing = true;
     playCount++;
   }
+
+  @override
+  Future<void> dispose() async {
+    await errors.close();
+    await super.dispose();
+  }
 }
+
+class _TestMusic implements YTMusic {
+  final songs = <SongDetailed>[];
+  final videos = <VideoDetailed>[];
+  final playlistQueries = <String>[];
+  final searchQueries = <String>[];
+
+  @override
+  Future<YTMusic> initialize({
+    String? cookies,
+    String? gl,
+    String? hl,
+    String? ytMusicHomeRawHtml,
+  }) async => this;
+
+  @override
+  Future<List<SongDetailed>> searchSongs(String query) async {
+    searchQueries.add(query);
+    return songs;
+  }
+
+  @override
+  Future<List<VideoDetailed>> searchVideos(String query) async => videos;
+
+  @override
+  Future<List<PlaylistDetailed>> searchPlaylists(String query) async {
+    playlistQueries.add(query);
+    return [
+      PlaylistDetailed(
+        type: 'PLAYLIST',
+        playlistId: 'PLexample',
+        name: query,
+        artist: ArtistBasic(name: 'YouTube Music'),
+        thumbnails: [],
+      ),
+    ];
+  }
+
+  @override
+  Future<List<VideoDetailed>> getPlaylistVideos(String playlistId) async =>
+      videos;
+
+  @override
+  Future<List<HomeSection>> getHomeSections() async => [
+    HomeSection(title: 'Mới', contents: songs),
+  ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+SongDetailed _songResult({String id = 'abcdefghijk', int? seconds = 225}) =>
+    SongDetailed(
+      type: 'SONG',
+      videoId: id,
+      name: 'Đường Về',
+      artist: ArtistBasic(name: 'An'),
+      duration: seconds,
+      thumbnails: [
+        ThumbnailFull(
+          url: 'https://lh3.googleusercontent.com/art=w120-h120',
+          width: 120,
+          height: 120,
+        ),
+      ],
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('old saved iTunes tracks fall back to their preview URL', () async {
-    final player = _TestPlayer();
-    final handler = AppAudioHandler(player: player);
-    addTearDown(handler.disposeHandler);
-
-    await handler.playTrack(_catalogTrack);
-
-    expect(player.loaded, [_preview]);
-    expect(player.playCount, 1);
-    expect(await handler.trackLoadStream.first, TrackLoadState.ready);
-    expect((await handler.playbackEditionStream.first)?.isFullTrack, isFalse);
-    expect(handler.mediaItem.value?.duration, const Duration(seconds: 30));
-    expect(handler.currentTrack?.duration, const Duration(minutes: 3));
-  });
-
-  test(
-    'falls back when a presumed full stream lasts only 30 seconds',
-    () async {
-      final player = _TestPlayer();
-      final handler = AppAudioHandler(player: player)
-        ..resolveAudio =
-            (_, {required bool fullOnly, Uri? rejectedUrl}) async =>
-                ResolvedAudio(url: _short, isFullTrack: true);
-      addTearDown(handler.disposeHandler);
-
-      await handler.playTrack(_catalogTrack);
-
-      expect(player.loaded, [_short, _preview]);
-      expect(player.playCount, 1);
-      expect((await handler.playbackEditionStream.first)?.isFullTrack, isFalse);
-    },
-  );
-
-  test('a stalled full lookup plays the preview at the deadline', () async {
-    final player = _TestPlayer();
-    final pending = Completer<ResolvedAudio?>();
-    final handler = AppAudioHandler(player: player)
-      ..resolveAudio = (_, {required bool fullOnly, Uri? rejectedUrl}) =>
-          pending.future;
-    addTearDown(handler.disposeHandler);
-
-    final started = Stopwatch()..start();
-    final request = handler.playTrack(_catalogTrack);
-    expect(player.loaded, isEmpty);
-    await request.timeout(const Duration(seconds: 8));
-
-    expect(started.elapsed, greaterThan(const Duration(seconds: 5)));
-    expect(player.loaded, [_preview]);
-    expect(player.playCount, 1);
-    pending.complete(_fullAudio);
-    await Future<void>.delayed(Duration.zero);
-    expect(player.loaded, [_preview]);
-  });
-
-  test(
-    'manual retry keeps preview playing and switches to full audio',
-    () async {
-      final player = _TestPlayer();
-      final pending = Completer<ResolvedAudio?>();
-      final handler = AppAudioHandler(player: player)
-        ..resolveAudio =
-            (_, {required bool fullOnly, Uri? rejectedUrl}) async =>
-                fullOnly ? pending.future : null;
-      addTearDown(handler.disposeHandler);
-
-      await handler.playTrack(_catalogTrack);
-      final upgrade = handler.tryFullAudio();
-      expect((await handler.playbackEditionStream.first)?.isUpgrading, isTrue);
-      expect(player.playing, isTrue);
-      expect(player.loaded, [_preview]);
-
-      pending.complete(_fullAudio);
-      expect(await upgrade, isTrue);
-      expect(player.loaded, [_preview, _full]);
-      expect(player.playCount, 2);
-      expect((await handler.playbackEditionStream.first)?.isFullTrack, isTrue);
-      expect(handler.mediaItem.value?.duration, const Duration(seconds: 182));
-    },
-  );
-
-  test('keeps the preview when a manual full lookup returns nothing', () async {
-    final player = _TestPlayer();
-    final handler = AppAudioHandler(player: player)
-      ..resolveAudio = (_, {required bool fullOnly, Uri? rejectedUrl}) async =>
-          null;
-    addTearDown(handler.disposeHandler);
-
-    await handler.playTrack(_catalogTrack);
-
-    expect(await handler.tryFullAudio(), isFalse);
-    expect(player.loaded, [_preview]);
-    expect(player.playing, isTrue);
-    expect((await handler.playbackEditionStream.first)?.isUpgrading, isFalse);
-  });
-
-  test('restores the preview after an invalid manual upgrade', () async {
-    final player = _TestPlayer();
-    final handler = AppAudioHandler(player: player)
-      ..resolveAudio = (_, {required bool fullOnly, Uri? rejectedUrl}) async =>
-          fullOnly ? ResolvedAudio(url: _short, isFullTrack: true) : null;
-    addTearDown(handler.disposeHandler);
-
-    await handler.playTrack(_catalogTrack);
-    expect(await handler.tryFullAudio(), isFalse);
-
-    expect(player.loaded, [_preview, _short, _preview]);
-    expect(player.playing, isTrue);
-    expect(await handler.trackLoadStream.first, TrackLoadState.ready);
-  });
-
-  test('late stream resolution cannot replace a newly selected song', () async {
-    final player = _TestPlayer();
-    final pending = Completer<ResolvedAudio?>();
-    final started = Completer<void>();
-    final handler = AppAudioHandler(player: player)
-      ..resolveAudio =
-          (track, {required bool fullOnly, Uri? rejectedUrl}) async {
-            if (track.id == 'new') return _fullAudio;
-            started.complete();
-            return pending.future;
-          };
-    addTearDown(handler.disposeHandler);
-
-    final earlier = handler.playTrack(_catalogTrack);
-    await started.future;
-    await handler.playTrack(
-      _catalogTrack.copyWith(
-        id: 'new',
-        source: 'Audius',
-        audioUrl: _full.toString(),
-      ),
+  test('validates YouTube media with a ranged GET and preserves 403', () async {
+    final requests = <http.Request>[];
+    final client = YouTubeMediaClient(
+      MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+          '',
+          requests.length == 1 ? 206 : 403,
+          headers: {
+            'content-range': 'bytes 0-0/2000000',
+            'content-length': '1',
+          },
+        );
+      }),
     );
-    pending.complete(_fullAudio);
+    addTearDown(client.close);
+    final uri = Uri.parse('https://media.googlevideo.com/videoplayback');
+
+    final head = await client.head(uri);
+    expect(head.statusCode, 206);
+    expect(head.headers['content-length'], '2000000');
+    expect((await client.head(uri)).statusCode, 403);
+    expect(requests.map((request) => request.method), ['GET', 'GET']);
+    expect(requests.first.headers['range'], 'bytes=0-0');
+    expect(requests.first.headers['user-agent'], contains('Chrome/131.0.0.0'));
+  });
+
+  test('legacy library entries discard old audio URLs and keep their ID', () {
+    final stored = _song.toJson()
+      ..['id'] = 'itunes_vn_123'
+      ..['source'] = 'iTunes'
+      ..['videoId'] = null
+      ..['audioUrl'] = 'https://example.test/legacy.m4a'
+      ..['previewUrl'] = 'https://example.test/legacy.m4a';
+    final restored = Track.fromJson(stored);
+    expect(restored.id, 'itunes_vn_123');
+    expect(restored.title, 'Đường Về');
+    expect(restored.audiusStream, isNull);
+    expect(restored.audioUrl, isEmpty);
+    expect(restored.toJson(), isNot(contains('previewUrl')));
+  });
+
+  test('switches to HLS after a 403 and sends media headers', () async {
+    final player = _TestPlayer()..errorCode = 403;
+    final rejected = <Uri>[];
+    final loaded = <Uri>[];
+    final handler = AppAudioHandler(player: player);
+    handler.resolveAudio = (track) => Stream.fromIterable([
+      _audio(track, _direct),
+      _audio(track, _hls, hls: true),
+    ]);
+    handler.onAudioRejected = (source) => rejected.add(source.url);
+    handler.onAudioLoaded = (_, source) => loaded.add(source.url);
+    addTearDown(handler.disposeHandler);
+
+    await handler.playTrack(_song);
+
+    expect(player.loaded.map((s) => s.uri), [_direct, _hls]);
+    expect(
+      player.loaded.first.headers?['User-Agent'],
+      contains('Chrome/131.0.0.0'),
+    );
+    expect(player.loaded.last, isA<HlsAudioSource>());
+    expect(player.playCount, 1);
+    expect(rejected, [_direct]);
+    expect(loaded, [_hls]);
+    expect(handler.mediaItem.value?.duration, const Duration(seconds: 225));
+    expect(await handler.trackLoadStream.first, TrackLoadState.ready);
+  });
+
+  test(
+    'rejects a truncated stream when the catalog has full duration',
+    () async {
+      final player = _TestPlayer()
+        ..directDuration = const Duration(seconds: 30);
+      final handler = AppAudioHandler(player: player)
+        ..resolveAudio = (track) => Stream.fromIterable([
+          _audio(track, _direct),
+          _audio(track, _hls, hls: true),
+        ]);
+      addTearDown(handler.disposeHandler);
+
+      await handler.playTrack(_song);
+
+      expect(player.loaded.map((s) => s.uri), [_direct, _hls]);
+      expect(player.playCount, 1);
+      expect(handler.currentTrack?.duration, const Duration(seconds: 225));
+    },
+  );
+
+  test(
+    'updates a legacy queue entry after matching a YouTube Music song',
+    () async {
+      final player = _TestPlayer();
+      final old = Track.fromJson({
+        ..._song.toJson(),
+        'id': 'deezer_12',
+        'videoId': null,
+        'source': 'Deezer',
+      });
+      final handler = AppAudioHandler(player: player)
+        ..resolveAudio = (_) => Stream.value(_audio(_song, _direct));
+      addTearDown(handler.disposeHandler);
+
+      await handler.playTrack(old);
+
+      expect(handler.currentTrack?.id, 'deezer_12');
+      expect(handler.currentTrack?.videoId, _song.videoId);
+      expect(handler.queue.value.single.duration, const Duration(seconds: 225));
+    },
+  );
+
+  test('preloads the next queued track after playback starts', () async {
+    final player = _TestPlayer();
+    final next = _song.copyWith(id: 'next', videoId: '12345678901');
+    final prepared = <String>[];
+    final handler = AppAudioHandler(player: player);
+    handler.resolveAudio = (track) => Stream.value(_audio(track, _direct));
+    handler.preloadAudio = (track) async {
+      prepared.add(track.id);
+    };
+    addTearDown(handler.disposeHandler);
+
+    await handler.setQueueAndPlay([_song, next]);
+
+    expect(prepared, ['next']);
+    expect(player.loaded.map((source) => source.uri), [_direct]);
+  });
+
+  test('late resolution cannot replace a newly selected track', () async {
+    final player = _TestPlayer();
+    final started = Completer<void>();
+    final pending = Completer<void>();
+    final handler = AppAudioHandler(player: player)
+      ..resolveAudio = (track) async* {
+        if (track.id == _song.id) {
+          started.complete();
+          await pending.future;
+          yield _audio(track, _direct);
+        } else {
+          yield _audio(track, _other);
+        }
+      };
+    addTearDown(handler.disposeHandler);
+
+    final earlier = handler.playTrack(_song);
+    await started.future;
+    await handler.playTrack(_song.copyWith(id: 'new', videoId: '12345678901'));
+    pending.complete();
     await earlier;
 
-    expect(player.loaded, [_full]);
+    expect(player.loaded.map((source) => source.uri), [_other]);
     expect(handler.currentTrack?.id, 'new');
   });
 
+  test('retries HLS if an already opened audio stream fails', () async {
+    final player = _TestPlayer();
+    final finished = Completer<void>();
+    final handler = AppAudioHandler(player: player);
+    handler.resolveAudio = (track) => Stream.fromIterable([
+      _audio(track, _direct),
+      _audio(track, _hls, hls: true),
+    ]);
+    handler.onAudioLoaded = (_, audio) {
+      if (audio.isHls) finished.complete();
+    };
+    addTearDown(handler.disposeHandler);
+
+    await handler.playTrack(_song);
+    player.errors.add(PlayerException(403, 'Media access expired', 0));
+    await finished.future.timeout(const Duration(seconds: 2));
+
+    expect(player.loaded.map((source) => source.uri), [_direct, _hls]);
+    expect(player.playCount, 2);
+  });
+
   test(
-    'uses Piped after YouTube and caches the highest bitrate stream',
+    'search maps full duration and cover and retains Audius Lo-fi',
     () async {
+      final music = _TestMusic()
+        ..songs.addAll([
+          _songResult(),
+          _songResult(id: '', seconds: 320),
+          _songResult(id: '12345678901', seconds: null),
+        ]);
       final dio = Dio();
       addTearDown(dio.close);
-      final requests = <String>[];
       dio.interceptors.add(
         InterceptorsWrapper(
           onRequest: (request, handler) {
-            requests.add(request.uri.host + request.uri.path);
-            final body = switch ((request.uri.host, request.uri.path)) {
-              ('pipedapi.kavin.rocks', '/search') => {'items': []},
-              ('api.piped.private.coffee', '/search') => {
-                'items': [
-                  {
-                    'title': 'Đường Về',
-                    'uploaderName': 'An',
-                    'duration': 22,
-                    'url': '/watch?v=abcdefghijk',
-                  },
-                  {
-                    'title': 'Đường Về',
-                    'uploaderName': 'An',
-                    'duration': 182,
-                    'url': '/watch?v=abcdefghijL',
-                  },
-                ],
-              },
-              ('api.piped.private.coffee', '/streams/abcdefghijL') => {
-                'audioStreams': [
-                  {'url': _short.toString(), 'bitrate': 64},
-                  {'url': _full.toString(), 'bitrate': 128},
-                ],
-              },
-              _ => throw StateError('unexpected request: ${request.uri}'),
-            };
-            handler.resolve(Response(requestOptions: request, data: body));
+            expect(request.uri.host, 'discoveryprovider.audius.co');
+            handler.resolve(
+              Response(
+                requestOptions: request,
+                data: {
+                  'data': [
+                    {
+                      'id': 'lofi',
+                      'title': 'Study',
+                      'duration': 200,
+                      'genre': 'Lo-Fi',
+                      'is_streamable': true,
+                      'user': {'name': 'Radio'},
+                    },
+                    {
+                      'id': 'rock',
+                      'title': 'Rock',
+                      'duration': 200,
+                      'genre': 'Rock',
+                    },
+                  ],
+                },
+              ),
+            );
           },
         ),
       );
-      final resolver = FullAudioResolver(
-        dio,
-        RemoteMusicService(dio),
-        youtubeLookup: (_) async {
-          requests.add('YouTube');
-          throw StateError('test manifest failure');
-        },
-      );
+      final remote = RemoteMusicService(dio, music: music);
 
-      final resolved = await resolver.resolve(_catalogTrack);
-      expect(resolved?.url, _full, reason: requests.join(', '));
-      expect(resolved?.isFullTrack, isTrue);
-      expect((await resolver.resolve(_catalogTrack))?.url, _full);
-      expect(requests, [
-        'YouTube',
-        'pipedapi.kavin.rocks/search',
-        'api.piped.private.coffee/search',
-        'api.piped.private.coffee/streams/abcdefghijL',
+      final result = await remote.searchTracks('duong ve');
+
+      expect(music.searchQueries, ['duong ve']);
+      expect(result.tracks.map((track) => track.id), [
+        'ytm_abcdefghijk',
+        'audius_lofi',
       ]);
+      expect(result.tracks.first.videoId, 'abcdefghijk');
+      expect(result.tracks.first.duration, const Duration(seconds: 225));
+      expect(
+        result.tracks.first.coverUrl,
+        'https://lh3.googleusercontent.com/art=w600-h600-l90-rj',
+      );
+      expect(result.tracks.last.lofiCategory, 'Lo-fi Chill');
+      expect(result.tracks.last.audiusStream?.path, '/v1/tracks/lofi/stream');
     },
   );
 
-  test('returns the original preview if all full sources are empty', () async {
+  test(
+    'looks up a stored song by title and artist without changing its ID',
+    () async {
+      final old = Track.fromJson({
+        ..._song.toJson(),
+        'id': 'itunes_12',
+        'videoId': null,
+        'source': 'iTunes',
+      });
+      final music = _TestMusic()..songs.add(_songResult());
+      final dio = Dio();
+      addTearDown(dio.close);
+
+      final resolved = await RemoteMusicService(
+        dio,
+        music: music,
+      ).findRecording(old);
+
+      expect(music.searchQueries, ['Đường Về An']);
+      expect(resolved?.videoId, 'abcdefghijk');
+      expect(resolved?.id, 'itunes_12');
+      expect(resolved?.duration, const Duration(seconds: 225));
+    },
+  );
+
+  test('reads YouTube Music home sections and a regional playlist', () async {
+    final music = _TestMusic()
+      ..songs.add(_songResult())
+      ..videos.add(
+        VideoDetailed(
+          type: 'VIDEO',
+          videoId: 'abcdefghijk',
+          name: 'Đường Về',
+          artist: ArtistBasic(name: 'An'),
+          duration: 225,
+          thumbnails: [],
+        ),
+      );
     final dio = Dio();
     addTearDown(dio.close);
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (request, handler) {
-          handler.resolve(
-            Response(requestOptions: request, data: {'items': [], 'data': []}),
-          );
-        },
-      ),
-    );
-    final resolver = FullAudioResolver(
-      dio,
-      RemoteMusicService(dio),
-      youtubeLookup: (_) async => null,
-    );
+    final remote = RemoteMusicService(dio, music: music);
 
-    final resolved = await resolver.resolve(_catalogTrack);
-    expect(resolved?.url, _preview);
-    expect(resolved?.isFullTrack, isFalse);
-    expect(await resolver.resolve(_catalogTrack, fullOnly: true), isNull);
-  });
+    expect((await remote.fetchHomeTracks()).single.videoId, 'abcdefghijk');
+    final chart = await remote.fetchCountryTopTracks('vn');
 
-  test('Audius fallback requires the same recording and artist', () async {
-    final dio = Dio();
-    addTearDown(dio.close);
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (request, handler) {
-          final matchingHost =
-              request.uri.host == 'discoveryprovider.audius.co';
-          handler.resolve(
-            Response(
-              requestOptions: request,
-              data: {
-                'items': [],
-                'data': [
-                  if (matchingHost) ...[
-                    {
-                      'id': 'wrong',
-                      'title': 'Đường Về',
-                      'user': {'name': 'Bình'},
-                      'duration': 180,
-                    },
-                    {
-                      'id': 'right',
-                      'title': 'Duong Ve',
-                      'user': {'name': 'An'},
-                      'duration': 182,
-                    },
-                  ],
-                ],
-              },
-            ),
-          );
-        },
-      ),
-    );
-    final resolver = FullAudioResolver(
-      dio,
-      RemoteMusicService(dio),
-      youtubeLookup: (_) async => null,
-    );
-
-    final resolved = await resolver.resolve(_catalogTrack);
-    expect(resolved?.isFullTrack, isTrue);
-    expect(resolved?.url.host, 'discoveryprovider.audius.co');
-    expect(resolved?.url.path, '/v1/tracks/right/stream');
-  });
-
-  test('iTunes grows the search window when its offset is ignored', () async {
-    final dio = Dio();
-    addTearDown(dio.close);
-    final requests = <(int, int)>[];
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (request, handler) {
-          final limit = request.queryParameters['limit'] as int;
-          final offset = request.queryParameters['offset'] as int;
-          requests.add((limit, offset));
-          handler.resolve(
-            Response(
-              requestOptions: request,
-              data: {
-                'results': [
-                  for (var i = 0; i < limit.clamp(0, 75); i++)
-                    {
-                      'trackId': i,
-                      'trackName': 'Nhạc ${i + 1}',
-                      'artistName': 'An',
-                    },
-                ],
-              },
-            ),
-          );
-        },
-      ),
-    );
-    final remote = RemoteMusicService(dio);
-    final first = await remote.searchAnySong('An', pages: {'us': 0});
-    final second = await remote.searchAnySong('An', pages: first.nextPages);
-
-    expect(requests, [(50, 0), (50, 50), (100, 0)]);
-    expect(second.tracks, hasLength(25));
-    expect(second.tracks.first.title, 'Nhạc 51');
-    expect(second.nextPages, isEmpty);
-  });
-
-  test('search follows provider pages and keeps metadata-only songs', () async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final dio = Dio();
-    addTearDown(dio.close);
-    final offsets = <int>[];
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (request, handler) {
-          final Object data;
-          switch (request.uri.host) {
-            case 'api.audius.co':
-              final offset = request.queryParameters['offset'] as int;
-              offsets.add(offset);
-              data = {
-                'data': [
-                  for (var i = 0; i < (offset == 0 ? 25 : 1); i++)
-                    {
-                      'id': '${offset + i}',
-                      'title': 'Nhạc ${offset + i}',
-                      'user': {'name': 'An'},
-                      'duration': 180,
-                      'is_streamable': true,
-                    },
-                ],
-              };
-            case 'itunes.apple.com':
-              data = {
-                'results': [
-                  {
-                    'trackId': 149,
-                    'trackName': 'Nhạc 0',
-                    'artistName': 'An',
-                    'trackTimeMillis': 180000,
-                    'previewUrl': _preview.toString(),
-                    'artworkUrl100': 'https://example.test/100x100bb.jpg',
-                  },
-                  {
-                    'trackId': 150,
-                    'trackName': 'Nhạc Việt hiếm',
-                    'artistName': 'Bình',
-                    'trackTimeMillis': 240000,
-                  },
-                ],
-              };
-            case 'api.deezer.com':
-              data = {'data': []};
-            default:
-              data = {
-                'data': {'results': [], 'total': 0},
-              };
-          }
-          handler.resolve(Response(requestOptions: request, data: data));
-        },
-      ),
-    );
-    final repository = MusicRepository(dio: dio, prefs: prefs);
-
-    final curated = repository.getKnownTracks().firstWhere(
-      (track) => track.id == 'vpop_1',
-    );
-    expect(curated.needsFullAudio, isTrue);
-
-    final first = await repository.smartSearch('nhac');
-    expect(first.hasMore, isTrue);
-    final matchingTracks = first.tracks.where(
-      (track) => track.title == 'Nhạc 0',
-    );
-    expect(matchingTracks.single.source, 'Audius');
-    expect(matchingTracks.single.previewUri, _preview);
-    expect(
-      matchingTracks.single.coverUrl,
-      'https://example.test/600x600bb.jpg',
-    );
-    expect(
-      first.tracks
-          .singleWhere((track) => track.title == 'Nhạc Việt hiếm')
-          .audioUrl,
-      isEmpty,
-    );
-
-    final next = await repository.smartSearch('nhac', previous: first);
-    expect(offsets, [0, 25]);
-    expect(next.tracks.any((track) => track.id == 'audius_25'), isTrue);
-    expect(next.hasMore, isFalse);
-  });
-
-  test('preserves Korean and Japanese when normalizing catalog names', () {
-    expect(VietnameseNormalizer.normalize('アイドル / 아이유'), 'アイドル 아이유');
-    expect(VietnameseNormalizer.matchScore('夜に駆ける', '夜に駆ける'), 1);
+    expect(music.playlistQueries.single, contains('Việt Nam'));
+    expect(chart.single.isTrendingVn, isTrue);
+    expect(chart.single.duration, const Duration(seconds: 225));
   });
 }

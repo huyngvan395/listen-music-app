@@ -19,7 +19,6 @@ class MiniPlayerWidget extends ConsumerWidget {
     final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
     final load =
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
-    final edition = ref.watch(playbackEditionProvider).valueOrNull;
     final posData = ref.watch(positionDataProvider).valueOrNull;
     final palette =
         ref.watch(dynamicPaletteProvider).valueOrNull ??
@@ -90,10 +89,7 @@ class MiniPlayerWidget extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            load.message ??
-                                (edition?.isFullTrack == false
-                                    ? '${track.artist} • Nghe thử 30s'
-                                    : track.artist),
+                            load.message ?? track.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
