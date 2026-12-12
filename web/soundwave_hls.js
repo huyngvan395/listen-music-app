@@ -39,7 +39,11 @@
         return;
       }
 
-      const player = new hls();
+      const player = new hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        startPosition: -1,
+      });
       streams.set(this, { source, player });
       player.on(hls.Events.ERROR, (_, data) => {
         if (data.fatal && streams.get(this)?.player === player) {

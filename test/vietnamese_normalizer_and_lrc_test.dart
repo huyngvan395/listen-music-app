@@ -60,7 +60,7 @@ void main() {
     test(
       'converts 1/2/3-digit fractions, multi-timestamps, offset tag, and filters NetEase credits',
       () {
-        const lrc = '''[offset:-500]
+        const lrc = '''[offset:+500]
 [00:01.00]作词 : Tác giả A
 [00:02.00]作曲 : Nhạc sĩ B
 [00:03.00]Lyricist : Someone
@@ -70,6 +70,7 @@ void main() {
 
         final lines = LrcParser.parse(lrc);
         expect(lines.length, 4);
+        // Theo chuẩn LRC quốc tế, [offset:+500] nghĩa là lời chạy sớm hơn 500ms
         // [00:15.20] - 500ms = 14700ms
         expect(lines[0].timestamp.inMilliseconds, 14700);
         expect(lines[0].text, 'Điệp khúc');

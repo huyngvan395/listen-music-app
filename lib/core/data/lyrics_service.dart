@@ -420,16 +420,23 @@ class LyricsService {
       );
       final exact = expected == targetTitle;
       if (!exact &&
-          (expected.length - targetTitle.length).abs() >
-              expected.length * 0.35 &&
-          titleScore < 0.85) {
+          ((expected.length - targetTitle.length).abs() >
+                  expected.length * 0.25 &&
+              artistScore < 0.5 ||
+              (expected.length - targetTitle.length).abs() >
+                      expected.length * 0.35 &&
+                  titleScore < 0.85)) {
         continue;
       }
 
+      final durationBonus = switch (delta) {
+        null => 0.0,
+        <= 3.0 => 6.0,
+        <= 8.0 => 3.5,
+        _ => 3 / (1 + delta / 12),
+      };
       final score =
-          (exact ? 12.0 : titleScore * 8.0) +
-          artistScore * 4 +
-          (delta == null ? 0.0 : 3 / (1 + delta / 12));
+          (exact ? 12.0 : titleScore * 8.0) + artistScore * 4 + durationBonus;
       if (best == null || score > best) best = score;
     }
     return best;

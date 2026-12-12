@@ -236,7 +236,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
     final active = !hasSynced || seek == null
         ? -1
         : ref.watch(
-            positionDataProvider.select((state) {
+            smoothPositionProvider.select((state) {
               final position = state.valueOrNull?.position ?? Duration.zero;
               return LrcParser.activeIndexAt(
                 lines,
@@ -281,6 +281,19 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                           ),
                         ),
                       ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Lùi nhịp 0.2s',
+                        onPressed: () =>
+                            _updateOffset(const Duration(milliseconds: -200)),
+                        icon: const Text(
+                          '-0.2s',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                       InkWell(
                         onTap: _resetOffset,
                         borderRadius: BorderRadius.circular(10),
@@ -290,7 +303,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                             vertical: 4,
                           ),
                           child: Text(
-                            '${userOffset.inMilliseconds >= 0 ? '' : ''}${offsetSec}s',
+                            '${offsetSec}s',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -298,6 +311,19 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                                   ? Colors.white70
                                   : AppTheme.secondary,
                             ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Tăng nhịp 0.2s',
+                        onPressed: () =>
+                            _updateOffset(const Duration(milliseconds: 200)),
+                        icon: const Text(
+                          '+0.2s',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
@@ -440,10 +466,19 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
             final durStr = c.duration != null
                 ? formatDuration(c.duration!)
                 : '--:--';
+            final deltaSec = c.duration != null &&
+                    widget.track.duration > Duration.zero
+                ? c.duration!.inSeconds - widget.track.duration.inSeconds
+                : null;
+            final deltaLabel = deltaSec == null
+                ? ''
+                : deltaSec.abs() <= 3
+                ? ' • Khớp thời lượng'
+                : ' • Lệch ${deltaSec > 0 ? '+$deltaSec' : '$deltaSec'}s';
             return ListTile(
               title: Text(c.trackName),
               subtitle: Text(
-                '${c.artistName} • $durStr • ${c.source}',
+                '${c.artistName} • $durStr$deltaLabel • ${c.source}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

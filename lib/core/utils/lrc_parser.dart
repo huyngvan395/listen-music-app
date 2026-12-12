@@ -45,12 +45,14 @@ class LrcParser {
             ? 0
             : int.tryParse(fracStr.padRight(3, '0').substring(0, 3)) ?? 0;
 
+        // Theo chuẩn LRC quốc tế: [offset:+500] nghĩa là lời chạy sớm hơn 500ms
+        // (tương đương effectivePosition = position + offset, hay timestamp - offset).
         final rawMs =
             Duration(
               minutes: minutes,
               seconds: seconds,
               milliseconds: milliseconds,
-            ).inMilliseconds +
+            ).inMilliseconds -
             offsetMs;
 
         lines.add(

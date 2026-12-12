@@ -21,25 +21,13 @@ class MiniPlayerWidget extends ConsumerWidget {
     final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
     final load =
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
-    final posData = ref.watch(positionDataProvider).valueOrNull;
     final processing = ref.watch(processingStateProvider).valueOrNull;
     final switching = load == TrackLoadState.switching;
     final showPreparing =
-        load == TrackLoadState.loading &&
-        processing == ProcessingState.loading &&
-        (posData?.position ?? Duration.zero) == Duration.zero;
+        load == TrackLoadState.loading && processing == ProcessingState.loading;
     final palette =
         ref.watch(dynamicPaletteProvider).valueOrNull ??
         DynamicPaletteColors.fallback;
-
-    final hasProgress =
-        (load == TrackLoadState.ready || switching) &&
-        posData != null &&
-        posData.duration > Duration.zero;
-    final progress = hasProgress
-        ? (posData.position.inMilliseconds / posData.duration.inMilliseconds)
-              .clamp(0.0, 1.0)
-        : 0.0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
@@ -159,20 +147,49 @@ class MiniPlayerWidget extends ConsumerWidget {
                 borderRadius: const BorderRadius.vertical(
                   bottom: Radius.circular(16),
                 ),
-                child: LinearProgressIndicator(
-                  value: showPreparing ? null : progress,
-                  semanticsValue: hasProgress
-                      ? '${formatDuration(posData.position)} / ${formatDuration(posData.duration)}'
-                      : null,
-                  minHeight: 2.5,
-                  backgroundColor: Colors.white.withValues(alpha: 0.12),
-                  valueColor: AlwaysStoppedAnimation<Color>(palette.primary),
+                child: _MiniPlayerProgress(
+                  showPreparing: showPreparing,
+                  canShowProgress: load == TrackLoadState.ready || switching,
+                  accentColor: palette.primary,
                 ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MiniPlayerProgress extends ConsumerWidget {
+  final bool showPreparing;
+  final bool canShowProgress;
+  final Color accentColor;
+
+  const _MiniPlayerProgress({
+    required this.showPreparing,
+    required this.canShowProgress,
+    required this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final posData = ref.watch(smoothPositionProvider).valueOrNull;
+    final hasProgress =
+        canShowProgress && posData != null && posData.duration > Duration.zero;
+    final progress = hasProgress
+        ? (posData.position.inMilliseconds / posData.duration.inMilliseconds)
+              .clamp(0.0, 1.0)
+        : 0.0;
+
+    return LinearProgressIndicator(
+      value: showPreparing ? null : progress,
+      semanticsValue: hasProgress
+          ? '${formatDuration(posData.position)} / ${formatDuration(posData.duration)}'
+          : null,
+      minHeight: 2.5,
+      backgroundColor: Colors.white.withValues(alpha: 0.12),
+      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
     );
   }
 }

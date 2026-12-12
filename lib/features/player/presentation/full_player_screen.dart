@@ -15,6 +15,7 @@ import '../../../core/utils/mix_chapter_parser.dart';
 import '../../../core/widgets/glass_container.dart';
 import 'mix_tracklist_panel.dart';
 import 'player_lyrics_sheet.dart';
+import 'player_progress_bar.dart';
 
 class FullPlayerScreen extends ConsumerStatefulWidget {
   const FullPlayerScreen({super.key});
@@ -44,21 +45,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final load =
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
     final loadFailure = ref.watch(trackLoadFailureProvider).valueOrNull;
-    final currentPosition = ref.watch(positionDataProvider).valueOrNull;
     final processing = ref.watch(processingStateProvider).valueOrNull;
     final showPreparing =
         load == TrackLoadState.loading &&
-        processing == ProcessingState.loading &&
-        (currentPosition?.position ?? Duration.zero) == Duration.zero;
+        processing == ProcessingState.loading;
     final switching = load == TrackLoadState.switching;
-    final canSeek = load == TrackLoadState.ready;
-    final posData =
-        ((canSeek || switching) ? currentPosition : null) ??
-        PositionData(
-          position: Duration.zero,
-          bufferedPosition: Duration.zero,
-          duration: track.duration,
-        );
     final shuffle = ref.watch(shuffleEnabledProvider).valueOrNull ?? false;
     final loopMode = ref.watch(loopModeProvider).valueOrNull ?? AppLoopMode.off;
     final speed = ref.watch(playbackSpeedProvider).valueOrNull ?? 1.0;
@@ -66,11 +57,6 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         ref.watch(sleepTimerProvider).valueOrNull ?? const SleepTimerState();
     final isFavorite = ref.watch(favoritesProvider).contains(track.id);
     final mix = ref.watch(currentTrackMixProvider);
-    final chapterIndex = currentChapterIndexAt(mix.chapters, posData.position);
-    final chapter = chapterIndex < 0 ? null : mix.chapters[chapterIndex];
-    final durationMs = posData.duration.isNegative
-        ? 0
-        : posData.duration.inMilliseconds;
 
     final playerPadding = ((MediaQuery.sizeOf(context).width - 772) / 2).clamp(
       24.0,
@@ -151,17 +137,12 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 loadFailureDetail: loadFailure?.detail,
                 showPreparing: showPreparing,
                 switching: switching,
-                canSeek: canSeek,
-                posData: posData,
                 shuffle: shuffle,
                 loopMode: loopMode,
                 speed: speed,
                 sleepTimer: sleepTimer,
                 isFavorite: isFavorite,
                 mix: mix,
-                chapterIndex: chapterIndex,
-                chapter: chapter,
-                durationMs: durationMs,
                 isWide: isWide,
               );
 
@@ -227,17 +208,12 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     required String? loadFailureDetail,
     required bool showPreparing,
     required bool switching,
-    required bool canSeek,
-    required PositionData posData,
     required bool shuffle,
     required AppLoopMode loopMode,
     required double speed,
     required SleepTimerState sleepTimer,
     required bool isFavorite,
     required MixTrackData mix,
-    required int chapterIndex,
-    required MixChapter? chapter,
-    required int durationMs,
     required bool isWide,
   }) {
     return Column(
@@ -280,26 +256,12 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       color: Colors.white.withValues(alpha: 0.72),
                     ),
                   ),
-                  if (chapter != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: InkWell(
-                        onTap: isWide ? null : () => _showLyricsSheet(context),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: Text(
-                            'Đang phát khúc ${chapterIndex + 1}/${mix.chapters.length} • ${chapter.title}',
-                            key: ValueKey((track.id, chapter.startTime)),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: palette.primary,
-                            ),
-                          ),
-                        ),
-                      ),
+                  if (mix.isMix && mix.chapters.isNotEmpty)
+                    _ActiveChapterBadge(
+                      trackId: track.id,
+                      mix: mix,
+                      accentColor: palette.primary,
+                      onTap: isWide ? null : () => _showLyricsSheet(context),
                     ),
                 ],
               ),
@@ -337,38 +299,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             ),
           ),
         const SizedBox(height: 8),
-        // Thanh tua thời gian
-        Slider(
-          value: posData.position.inMilliseconds
-              .clamp(0, durationMs)
-              .toDouble(),
-          max: durationMs > 0 ? durationMs.toDouble() : 1.0,
-          activeColor: palette.primary,
-          semanticFormatterCallback: (value) =>
-              formatDuration(Duration(milliseconds: value.round())),
-          onChanged: !canSeek || durationMs == 0
-              ? null
-              : (value) {
-                  ref
-                      .read(audioHandlerProvider)
-                      .seek(Duration(milliseconds: value.round()));
-                },
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                formatDuration(posData.position),
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
-              ),
-              Text(
-                formatDuration(posData.duration),
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
-              ),
-            ],
-          ),
+        // Thanh tua thời gian độc lập (không rebuild toàn màn hình)
+        PlayerProgressBar(
+          accentColor: palette.primary,
+          fallbackDuration: track.duration,
         ),
         const SizedBox(height: 8),
         // Điều khiển chính: Shuffle, Prev, Play/Pause, Next, Loop
@@ -756,6 +690,52 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _ActiveChapterBadge extends ConsumerWidget {
+  final String trackId;
+  final MixTrackData mix;
+  final Color accentColor;
+  final VoidCallback? onTap;
+
+  const _ActiveChapterBadge({
+    required this.trackId,
+    required this.mix,
+    required this.accentColor,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final chapterIndex = ref.watch(
+      smoothPositionProvider.select((state) {
+        final pos = state.valueOrNull?.position ?? Duration.zero;
+        return currentChapterIndexAt(mix.chapters, pos);
+      }),
+    );
+    if (chapterIndex < 0) return const SizedBox.shrink();
+    final chapter = mix.chapters[chapterIndex];
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: InkWell(
+        onTap: onTap,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child: Text(
+            'Đang phát khúc ${chapterIndex + 1}/${mix.chapters.length} • ${chapter.title}',
+            key: ValueKey((trackId, chapter.startTime)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: accentColor,
+            ),
+          ),
+        ),
       ),
     );
   }

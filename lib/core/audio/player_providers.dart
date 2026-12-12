@@ -34,9 +34,11 @@ final trackLoadFailureProvider = StreamProvider<AudioStreamFailure?>((ref) {
   return ref.watch(audioHandlerProvider).loadFailureStream;
 });
 
-final positionDataProvider = StreamProvider<PositionData>((ref) {
-  return ref.watch(audioHandlerProvider).positionDataStream;
+final smoothPositionProvider = StreamProvider<PositionData>((ref) {
+  return ref.watch(audioHandlerProvider).smoothPositionStream;
 });
+
+final positionDataProvider = smoothPositionProvider;
 
 final queueTracksProvider = StreamProvider<List<Track>>((ref) {
   return ref.watch(audioHandlerProvider).queueTracksStream;

@@ -78,6 +78,24 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   ResolvedAudio? _loadedAudio;
   int _playRequest = 0;
   Timer? _sleepTimer;
+  Timer? _positionTicker;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<bool>? _playingSub;
+  StreamSubscription<ProcessingState>? _processingSub;
+  StreamSubscription<Duration?>? _durationSub;
+  StreamSubscription<Duration?>? _activeDurationSub;
+  StreamSubscription<Duration?>? _switchPosSub;
+
+  final _smoothPositionSubject = BehaviorSubject.seeded(
+    const PositionData(
+      position: Duration.zero,
+      bufferedPosition: Duration.zero,
+      duration: Duration.zero,
+    ),
+  );
+  Duration _anchorPosition = Duration.zero;
+  DateTime _anchorWallClock = DateTime.now();
+
   void Function(Track track)? onTrackStarted;
   Stream<ResolvedAudio> Function(Track track)? resolveAudio;
   Future<void> Function(Track track)? preloadAudio;
@@ -105,24 +123,9 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Stream<double> get speedStream => _speedSubject.stream;
   Stream<SleepTimerState> get sleepTimerStream => _sleepTimerSubject.stream;
 
-  Stream<PositionData> get positionDataStream => Rx.combineLatest5(
-    _player.positionStream,
-    _player.bufferedPositionStream,
-    _player.durationStream,
-    _activeDuration.stream,
-    _switchPosition.stream,
-    (
-      Duration pos,
-      Duration buf,
-      Duration? dur,
-      Duration? active,
-      Duration? resume,
-    ) => PositionData(
-      position: resume ?? pos,
-      bufferedPosition: buf,
-      duration: dur ?? active ?? Duration.zero,
-    ),
-  );
+  Stream<PositionData> get smoothPositionStream => _smoothPositionSubject.stream;
+
+  Stream<PositionData> get positionDataStream => _smoothPositionSubject.stream;
 
   List<Track> get currentQueue => _queueTracksSubject.value;
   int get currentIndex => _currentIndexSubject.value;
@@ -143,19 +146,121 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _playbackEvents = _player.playbackEventStream
         .map(_transformEvent)
         .listen(playbackState.add);
+
+    final rawPositionStream = kIsWeb
+        ? _player.positionStream
+        : _player.createPositionStream(
+            steps: 1000,
+            minPeriod: const Duration(milliseconds: 100),
+            maxPeriod: const Duration(milliseconds: 150),
+          );
+
+    _positionSub = rawPositionStream.listen(_onRealPosition);
+    _playingSub = _player.playingStream.listen((playing) {
+      if (playing) {
+        _anchorWallClock = DateTime.now();
+        _emitSmoothPosition(_anchorPosition);
+      } else {
+        _freezeAnchorAtCurrent();
+      }
+    });
+    _processingSub = _player.processingStateStream.listen((state) {
+      if (state == ProcessingState.buffering ||
+          state == ProcessingState.loading) {
+        _freezeAnchorAtCurrent();
+      } else if (state == ProcessingState.ready && _player.playing) {
+        _anchorWallClock = DateTime.now();
+      }
+      if (state == ProcessingState.completed &&
+          _loadState.value == TrackLoadState.ready) {
+        _handleTrackCompleted();
+      }
+    });
+    _durationSub = _player.durationStream.listen((_) {
+      _emitSmoothPosition(_interpolatedPosition());
+    });
+    _activeDurationSub = _activeDuration.listen((_) {
+      _emitSmoothPosition(_interpolatedPosition());
+    });
+    _switchPosSub = _switchPosition.listen((resume) {
+      if (resume != null) {
+        _updateAnchor(resume);
+      }
+    });
+
+    _positionTicker = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (_isClockAdvancing()) {
+        _emitSmoothPosition(_interpolatedPosition());
+      }
+    });
+
     _player.errorStream.listen((error) {
       final audio = _loadedAudio;
       if (audio != null) {
         unawaited(_recoverPlayback(_playRequest, audio, error));
       }
     });
+  }
 
-    _player.processingStateStream.listen((state) {
-      if (state == ProcessingState.completed &&
-          _loadState.value == TrackLoadState.ready) {
-        _handleTrackCompleted();
-      }
-    });
+  bool _isClockAdvancing() {
+    final state = _player.processingState;
+    return _loadState.value == TrackLoadState.ready &&
+        _player.playing &&
+        state != ProcessingState.buffering &&
+        state != ProcessingState.loading &&
+        state != ProcessingState.completed;
+  }
+
+  Duration _currentTotalDuration() {
+    return _player.duration ?? _activeDuration.value ?? Duration.zero;
+  }
+
+  Duration _interpolatedPosition() {
+    final resume = _switchPosition.value;
+    if (resume != null) return resume;
+    if (!_isClockAdvancing()) return _anchorPosition;
+
+    final elapsedUs = DateTime.now().difference(_anchorWallClock).inMicroseconds;
+    final scaledUs = (elapsedUs * _speedSubject.value).round();
+    final raw = _anchorPosition + Duration(microseconds: scaledUs);
+    final total = _currentTotalDuration();
+    if (total > Duration.zero && raw > total) return total;
+    return raw < Duration.zero ? Duration.zero : raw;
+  }
+
+  void _onRealPosition(Duration pos) {
+    final interpolated = _interpolatedPosition();
+    final diffMs = (pos.inMilliseconds - interpolated.inMilliseconds).abs();
+    if (!_player.playing || diffMs >= 400) {
+      _updateAnchor(pos);
+    }
+  }
+
+  void _freezeAnchorAtCurrent() {
+    final elapsedUs = DateTime.now().difference(_anchorWallClock).inMicroseconds;
+    final scaledUs = (elapsedUs * _speedSubject.value).round();
+    final raw = _anchorPosition + Duration(microseconds: scaledUs);
+    _updateAnchor(raw);
+  }
+
+  void _updateAnchor(Duration position) {
+    final total = _currentTotalDuration();
+    var clamped = position < Duration.zero ? Duration.zero : position;
+    if (total > Duration.zero && clamped > total) clamped = total;
+    _anchorPosition = clamped;
+    _anchorWallClock = DateTime.now();
+    _emitSmoothPosition(clamped);
+  }
+
+  void _emitSmoothPosition(Duration position) {
+    if (_smoothPositionSubject.isClosed) return;
+    _smoothPositionSubject.add(
+      PositionData(
+        position: _switchPosition.value ?? position,
+        bufferedPosition: _player.bufferedPosition,
+        duration: _currentTotalDuration(),
+      ),
+    );
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
@@ -274,6 +379,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _loadedAudio = null;
     _loadFailure.add(null);
     _activeDuration.add(null);
+    _updateAnchor(Duration.zero);
     _loadState.add(TrackLoadState.loading);
     _currentIndexSubject.add(index);
     mediaItem.add(_toMediaItem(track));
@@ -559,6 +665,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     mediaItem.add(null);
     _loadFailure.add(null);
     _activeDuration.add(null);
+    _updateAnchor(Duration.zero);
     cancelSleepTimer();
     playbackState.add(PlaybackState());
     await stop();
@@ -566,7 +673,11 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> seek(Duration position) async {
-    if (_loadState.value == TrackLoadState.ready) await _player.seek(position);
+    if (_loadState.value == TrackLoadState.ready) {
+      _updateAnchor(position);
+      await _player.seek(position);
+      _updateAnchor(_player.position);
+    }
   }
 
   @override
@@ -633,6 +744,8 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   @override
   Future<void> setSpeed(double speed) async {
     final clamped = speed.clamp(0.75, 1.5);
+    _anchorPosition = _interpolatedPosition();
+    _anchorWallClock = DateTime.now();
     _speedSubject.add(clamped);
     await _player.setSpeed(clamped);
   }
@@ -679,9 +792,16 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<void> disposeHandler() async {
     ++_playRequest;
     _sleepTimer?.cancel();
+    _positionTicker?.cancel();
     _cancelSources();
     await _nativeOperation;
     await _playbackEvents.cancel();
+    await _positionSub?.cancel();
+    await _playingSub?.cancel();
+    await _processingSub?.cancel();
+    await _durationSub?.cancel();
+    await _activeDurationSub?.cancel();
+    await _switchPosSub?.cancel();
     await _player.dispose();
     await _queueTracksSubject.close();
     await _currentIndexSubject.close();
@@ -693,6 +813,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await _loadFailure.close();
     await _switchPosition.close();
     await _activeDuration.close();
+    await _smoothPositionSubject.close();
   }
 }
 
