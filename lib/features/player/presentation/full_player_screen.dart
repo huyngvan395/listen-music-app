@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../core/audio/app_audio_handler.dart';
 import '../../../core/audio/player_providers.dart';
@@ -71,9 +72,15 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
     final loadFailure = ref.watch(trackLoadFailureProvider).valueOrNull;
     final currentPosition = ref.watch(positionDataProvider).valueOrNull;
+    final processing = ref.watch(processingStateProvider).valueOrNull;
+    final showPreparing =
+        load == TrackLoadState.loading &&
+        processing == ProcessingState.loading &&
+        (currentPosition?.position ?? Duration.zero) == Duration.zero;
+    final switching = load == TrackLoadState.switching;
     final canSeek = load == TrackLoadState.ready;
     final posData =
-        (canSeek ? currentPosition : null) ??
+        ((canSeek || switching) ? currentPosition : null) ??
         PositionData(
           position: Duration.zero,
           bufferedPosition: Duration.zero,
@@ -221,7 +228,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     ),
                   ],
                 ),
-                if (load.message case final message?)
+                if ((showPreparing ? 'Đang chuẩn bị phát…' : load.message)
+                    case final message?)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
@@ -319,7 +327,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                         iconSize: 42,
                         color: Colors.black,
                         tooltip: isPlaying ? 'Tạm dừng' : 'Phát',
-                        icon: load == TrackLoadState.loading
+                        icon: showPreparing
                             ? const SizedBox.square(
                                 dimension: 26,
                                 child: CircularProgressIndicator(
@@ -332,7 +340,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
                               ),
-                        onPressed: load == TrackLoadState.loading
+                        onPressed: load == TrackLoadState.loading || switching
                             ? null
                             : () {
                                 final handler = ref.read(audioHandlerProvider);

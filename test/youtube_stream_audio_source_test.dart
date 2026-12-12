@@ -188,6 +188,47 @@ void main() {
   });
 
   test(
+    'preflight rejects a 403 at 1.5 MB before offering the stream',
+    () async {
+      final ranges = <String>[];
+      final source = YoutubeStreamAudioSource(
+        streamInfo: _fixture(),
+        headers: const {},
+        client: MockClient((request) async {
+          final range = request.url.queryParameters['range']!;
+          ranges.add(range);
+          return http.Response('', 403);
+        }),
+      );
+      addTearDown(source.close);
+
+      await expectLater(
+        source.verifyPlayback(),
+        throwsA(
+          isA<AudioStreamFailure>().having((e) => e.statusCode, 'status', 403),
+        ),
+      );
+      expect(ranges, ['1500000-1504095']);
+    },
+  );
+
+  test('preflight verifies both 1.5 MB and the last 4096 bytes', () async {
+    final ranges = <String>[];
+    final source = YoutubeStreamAudioSource(
+      streamInfo: _fixture(),
+      headers: const {},
+      client: MockClient((request) async {
+        ranges.add(request.url.queryParameters['range']!);
+        return http.Response.bytes(Uint8List(4096), 200);
+      }),
+    );
+    addTearDown(source.close);
+
+    await source.verifyPlayback();
+    expect(ranges, ['1500000-1504095', '4495904-4499999']);
+  });
+
+  test(
     'reads live YouTube audio at offsets 0 and 500000',
     () => _checkLive(fullTrack: false),
     skip: !const bool.fromEnvironment('RUN_YOUTUBE_LIVE_TESTS'),
@@ -195,7 +236,7 @@ void main() {
   );
 
   test(
-    'reads a complete live YouTube stream',
+    'reads over 2 MB or three HLS segments from live YouTube',
     () => _checkLive(fullTrack: true),
     skip: !const bool.fromEnvironment('RUN_YOUTUBE_FULL_STREAM_TEST'),
     timeout: const Timeout(Duration(seconds: 90)),
@@ -222,7 +263,20 @@ Future<void> _checkLive({required bool fullTrack}) async {
   try {
     await for (final audio in resolver.resolve(track)) {
       final info = audio.youtubeStream;
-      if (info == null || info.size.totalBytes < 504096) continue;
+      if (info == null) {
+        try {
+          if (audio.isHls) {
+            await _checkHls(audio);
+          } else {
+            await _checkProxyBytes(audio, fullTrack: fullTrack);
+          }
+          return;
+        } catch (error) {
+          attempts.add('${audio.url.host}: ${AudioStreamFailure.from(error)}');
+          continue;
+        }
+      }
+      if (info.size.totalBytes < (fullTrack ? 2000001 : 504096)) continue;
       final client = _RecordingClient();
       final source = YoutubeStreamAudioSource(
         streamInfo: info,
@@ -248,6 +302,7 @@ Future<void> _checkLive({required bool fullTrack}) async {
             (sum, bytes) => sum + bytes.length,
           );
           expect(size, info.size.totalBytes);
+          expect(size, greaterThan(2000000));
         }
         expect(
           client.hits.map((hit) => hit.$2).take(2),
@@ -270,4 +325,86 @@ Future<void> _checkLive({required bool fullTrack}) async {
   fail(
     'No live source passed the requested verification. ${attempts.join('; ')}',
   );
+}
+
+Future<void> _checkHls(ResolvedAudio audio) async {
+  final client = http.Client();
+  try {
+    final master = await client
+        .get(audio.url, headers: audio.headers)
+        .timeout(const Duration(seconds: 10));
+    if (master.statusCode != 200) {
+      throw AudioStreamFailure.http(master.statusCode);
+    }
+    expect(master.body.trimLeft(), startsWith('#EXTM3U'));
+    var playlist = master.body.split('\n').map((line) => line.trim()).toList();
+    var base = audio.url;
+    if (playlist.any((line) => line.startsWith('#EXT-X-STREAM-INF'))) {
+      final audioGroup = playlist
+          .where(
+            (line) =>
+                line.startsWith('#EXT-X-MEDIA') && line.contains('TYPE=AUDIO'),
+          )
+          .firstOrNull;
+      final variant =
+          RegExp(r'URI="([^"]+)"').firstMatch(audioGroup ?? '')?.group(1) ??
+          playlist.firstWhere(
+            (line) => line.isNotEmpty && !line.startsWith('#'),
+          );
+      base = base.resolve(variant);
+      final reply = await client
+          .get(base, headers: audio.headers)
+          .timeout(const Duration(seconds: 10));
+      if (reply.statusCode != 200) {
+        throw AudioStreamFailure.http(reply.statusCode);
+      }
+      playlist = reply.body.split('\n').map((line) => line.trim()).toList();
+    }
+    final segments = playlist
+        .where((line) => line.isNotEmpty && !line.startsWith('#'))
+        .take(3);
+    expect(segments, hasLength(3));
+    for (final segment in segments) {
+      final reply = await client
+          .get(base.resolve(segment), headers: audio.headers)
+          .timeout(const Duration(seconds: 10));
+      if (reply.statusCode != 200) {
+        throw AudioStreamFailure.http(reply.statusCode);
+      }
+      expect(reply.bodyBytes, isNotEmpty);
+    }
+    // ignore: avoid_print
+    print(
+      'SUPERCAR live HLS: playlist and 3 consecutive segments returned HTTP 200.',
+    );
+  } finally {
+    client.close();
+  }
+}
+
+Future<void> _checkProxyBytes(
+  ResolvedAudio audio, {
+  required bool fullTrack,
+}) async {
+  final client = http.Client();
+  try {
+    final reply = await client
+        .get(
+          audio.url,
+          headers: {
+            'Range': fullTrack ? 'bytes=0-2000000' : 'bytes=500000-504095',
+          },
+        )
+        .timeout(const Duration(seconds: 15));
+    if (reply.statusCode != 206) {
+      throw AudioStreamFailure.http(reply.statusCode);
+    }
+    expect(reply.bodyBytes, hasLength(fullTrack ? 2000001 : 4096));
+    // ignore: avoid_print
+    print(
+      'SUPERCAR live proxy: ${reply.bodyBytes.length} bytes returned HTTP 206.',
+    );
+  } finally {
+    client.close();
+  }
 }

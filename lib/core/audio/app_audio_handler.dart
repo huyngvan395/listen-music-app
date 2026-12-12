@@ -16,12 +16,12 @@ enum AppLoopMode { off, all, one }
 enum TrackLoadState {
   idle,
   loading,
+  switching,
   ready,
   unavailable,
   failed;
 
   String? get message => switch (this) {
-    loading => 'Đang chuẩn bị phát…',
     unavailable => 'Nguồn chưa cấp luồng phát cho bài hát này.',
     failed => 'Không phát được. Chạm để thử lại.',
     _ => null,
@@ -66,9 +66,14 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       BehaviorSubject.seeded(const SleepTimerState());
 
   final _loadState = BehaviorSubject.seeded(TrackLoadState.idle);
+  static const _maxSourcesPerPlay = 3;
   static const _loadBudget = Duration(seconds: 7);
   final _activeDuration = BehaviorSubject<Duration?>.seeded(null);
-  final _rejectedUrls = <Uri>{};
+  final _attemptedUrls = <Uri>{};
+  final _switchPosition = BehaviorSubject<Duration?>.seeded(null);
+  StreamIterator<ResolvedAudio>? _sources;
+  int? _switchingRequest;
+  Future<void> _nativeOperation = Future.value();
   final _loadFailure = BehaviorSubject<AudioStreamFailure?>.seeded(null);
   YoutubeStreamAudioSource? _streamSource;
   ResolvedAudio? _loadedAudio;
@@ -94,6 +99,8 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         (idx >= 0 && idx < list.length) ? list[idx] : null,
   );
   Stream<bool> get playingStream => _player.playingStream;
+  Stream<ProcessingState> get processingStateStream =>
+      _player.processingStateStream;
   Stream<TrackLoadState> get trackLoadStream => _loadState.stream;
   Stream<AudioStreamFailure?> get loadFailureStream => _loadFailure.stream;
   Stream<bool> get shuffleStream => _shuffleSubject.stream;
@@ -101,17 +108,23 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Stream<double> get speedStream => _speedSubject.stream;
   Stream<SleepTimerState> get sleepTimerStream => _sleepTimerSubject.stream;
 
-  Stream<PositionData> get positionDataStream => Rx.combineLatest4(
+  Stream<PositionData> get positionDataStream => Rx.combineLatest5(
     _player.positionStream,
     _player.bufferedPositionStream,
     _player.durationStream,
     _activeDuration.stream,
-    (Duration pos, Duration buf, Duration? dur, Duration? active) =>
-        PositionData(
-          position: pos,
-          bufferedPosition: buf,
-          duration: dur ?? active ?? Duration.zero,
-        ),
+    _switchPosition.stream,
+    (
+      Duration pos,
+      Duration buf,
+      Duration? dur,
+      Duration? active,
+      Duration? resume,
+    ) => PositionData(
+      position: resume ?? pos,
+      bufferedPosition: buf,
+      duration: dur ?? active ?? Duration.zero,
+    ),
   );
 
   List<Track> get currentQueue => _queueTracksSubject.value;
@@ -254,7 +267,9 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
     final request = ++_playRequest;
     final track = list[index];
-    _rejectedUrls.clear();
+    _cancelSources();
+    _attemptedUrls.clear();
+    _switchPosition.add(null);
     _loadedAudio = null;
     _releaseStream();
     _loadFailure.add(null);
@@ -264,12 +279,14 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     mediaItem.add(_toMediaItem(track));
 
     try {
-      await _player.stop().timeout(
-        const Duration(milliseconds: 500),
-        onTimeout: () {},
-      );
+      await _runNative(request, _player.stop);
       if (request != _playRequest) return;
-      await _openSources(track, request);
+      _sources = StreamIterator(
+        resolveAudio?.call(track) ?? _audiusOnly(track),
+      );
+      if (await _openSources(track, request) && request == _playRequest) {
+        unawaited(_startPlaying(request));
+      }
     } catch (error) {
       if (request == _playRequest) {
         _recordFailure(AudioStreamFailure.from(error));
@@ -278,38 +295,58 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
   }
 
-  Future<void> _openSources(
+  Future<bool> _openSources(
     Track track,
     int request, {
     Duration position = Duration.zero,
   }) async {
-    var triedSource = false;
+    final sources = _sources;
+    if (sources == null) return false;
     try {
-      final sources = resolveAudio?.call(track) ?? _audiusOnly(track);
-      await for (final source in sources) {
-        if (request != _playRequest) return;
-        if (_rejectedUrls.contains(source.url)) continue;
-        triedSource = true;
-        if (await _load(track, source, request, position)) return;
-        if (request != _playRequest) return;
+      while (request == _playRequest &&
+          _attemptedUrls.length < _maxSourcesPerPlay &&
+          await sources.moveNext()) {
+        if (request != _playRequest) return false;
+        final source = sources.current;
+        if (!_attemptedUrls.add(source.url)) continue;
+        if (await _load(track, source, request, position)) return true;
+        if (request != _playRequest) return false;
         _reject(source);
       }
     } catch (error) {
-      if (request != _playRequest) return;
-      final failure = AudioStreamFailure.from(error);
-      _recordFailure(failure);
-      triedSource = triedSource || failure.detail != 'No stream';
+      if (request != _playRequest) return false;
+      _recordFailure(AudioStreamFailure.from(error));
     }
     if (request == _playRequest) {
+      _cancelSources();
       if (_loadFailure.value == null) {
         _loadFailure.add(const AudioStreamFailure('No stream'));
       }
       _loadState.add(
-        triedSource || _rejectedUrls.isNotEmpty
-            ? TrackLoadState.failed
-            : TrackLoadState.unavailable,
+        _attemptedUrls.isEmpty && _loadFailure.value?.detail == 'No stream'
+            ? TrackLoadState.unavailable
+            : TrackLoadState.failed,
       );
     }
+    return false;
+  }
+
+  void _cancelSources() {
+    final sources = _sources;
+    _sources = null;
+    if (sources != null) unawaited(sources.cancel());
+  }
+
+  Future<T?> _runNative<T>(int request, Future<T> Function() operation) {
+    final result = _nativeOperation.then<T?>((_) async {
+      if (request != _playRequest) return null;
+      return operation();
+    });
+    _nativeOperation = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
   }
 
   Stream<ResolvedAudio> _audiusOnly(Track track) async* {
@@ -346,13 +383,23 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       final headers = kIsWeb || audio.headers.isEmpty ? null : audio.headers;
       final source =
           stream ??
-          (audio.isHls
+          (audio.isHls && !audio.url.path.toLowerCase().endsWith('.m3u8')
               ? HlsAudioSource(audio.url, headers: headers)
               : AudioSource.uri(audio.url, headers: headers));
-      final duration = await _player
-          .setAudioSource(source, initialPosition: position)
-          .timeout(_loadBudget);
+      final duration = await _runNative(request, () async {
+        try {
+          return await _player
+              .setAudioSource(source, initialPosition: position)
+              .timeout(_loadBudget);
+        } on TimeoutException {
+          await _player.stop();
+          rethrow;
+        }
+      });
       if (request != _playRequest) return false;
+      if (stream?.lastFailure case final AudioStreamFailure failure) {
+        throw failure;
+      }
       final expected = audio.track.duration;
       final tolerance = Duration(
         milliseconds: (expected.inMilliseconds * 0.12).round(),
@@ -368,6 +415,9 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       }
       await _player.setSpeed(_speedSubject.value);
       if (request != _playRequest) return false;
+      if (stream?.lastFailure case final AudioStreamFailure failure) {
+        throw failure;
+      }
 
       final track = audio.track.copyWith(
         id: original.id,
@@ -385,7 +435,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       _activeDuration.add(track.duration);
       mediaItem.add(_toMediaItem(track));
       _loadState.add(TrackLoadState.ready);
-      unawaited(_startPlaying(request));
+      _switchPosition.add(null);
       onAudioLoaded?.call(original, audio);
       if (position == Duration.zero) onTrackStarted?.call(track);
       _preloadNext();
@@ -418,7 +468,6 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   void _reject(ResolvedAudio audio) {
-    _rejectedUrls.add(audio.url);
     onAudioRejected?.call(audio);
   }
 
@@ -440,28 +489,36 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (track == null ||
         request != _playRequest ||
         !identical(_loadedAudio, audio) ||
+        _switchingRequest == request ||
         _loadState.value != TrackLoadState.ready) {
       return;
     }
     final position = _player.position;
+    _switchingRequest = request;
+    _switchPosition.add(position);
     _recordFailure(
       _streamSource?.lastFailure ?? AudioStreamFailure.from(error),
     );
     _loadedAudio = null;
-    _loadState.add(TrackLoadState.loading);
+    _loadState.add(TrackLoadState.switching);
     _releaseStream();
     _reject(audio);
+    var opened = false;
     try {
-      await _player.pause();
+      await _runNative(request, _player.pause);
       if (request == _playRequest) {
-        await _openSources(track, request, position: position);
+        opened = await _openSources(track, request, position: position);
       }
     } catch (error) {
       if (request == _playRequest) {
+        _cancelSources();
         _recordFailure(AudioStreamFailure.from(error));
         _loadState.add(TrackLoadState.failed);
       }
+    } finally {
+      if (_switchingRequest == request) _switchingRequest = null;
     }
+    if (opened && request == _playRequest) unawaited(_startPlaying(request));
   }
 
   void _preloadNext() {
@@ -504,6 +561,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<void> play() async {
     switch (_loadState.value) {
       case TrackLoadState.loading:
+      case TrackLoadState.switching:
         return;
       case TrackLoadState.ready:
         await _startPlaying(_playRequest);
@@ -516,11 +574,14 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> pause() async {
-    if (_loadState.value == TrackLoadState.loading) {
-      ++_playRequest;
+    if (_loadState.value == TrackLoadState.loading ||
+        _loadState.value == TrackLoadState.switching) {
+      final request = ++_playRequest;
+      _cancelSources();
+      _switchPosition.add(null);
       _releaseStream();
       _loadState.add(TrackLoadState.idle);
-      await _player.stop();
+      await _runNative(request, _player.stop);
       return;
     }
     await _player.pause();
@@ -528,11 +589,13 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> stop() async {
-    ++_playRequest;
+    final request = ++_playRequest;
+    _cancelSources();
+    _switchPosition.add(null);
     _loadedAudio = null;
     _releaseStream();
     _loadState.add(TrackLoadState.idle);
-    await _player.stop();
+    await _runNative(request, _player.stop);
     await super.stop();
   }
 
@@ -651,7 +714,9 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Future<void> disposeHandler() async {
     ++_playRequest;
     _sleepTimer?.cancel();
+    _cancelSources();
     _releaseStream();
+    await _nativeOperation;
     await _player.dispose();
     await _queueTracksSubject.close();
     await _currentIndexSubject.close();
@@ -661,6 +726,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await _sleepTimerSubject.close();
     await _loadState.close();
     await _loadFailure.close();
+    await _switchPosition.close();
     await _activeDuration.close();
   }
 }

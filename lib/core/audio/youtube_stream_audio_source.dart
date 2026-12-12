@@ -59,6 +59,15 @@ class YoutubeStreamAudioSource extends StreamAudioSource {
     );
   }
 
+  Future<void> verifyPlayback() async {
+    final length = streamInfo.size.totalBytes;
+    final tail = max(0, length - 4096);
+    for (final start in {min(1500000, tail), tail}) {
+      final response = await request(start, min(start + 4096, length));
+      await response.stream.drain<void>();
+    }
+  }
+
   Stream<List<int>> _read(int offset, int limit) async* {
     try {
       for (var start = offset; start < limit;) {

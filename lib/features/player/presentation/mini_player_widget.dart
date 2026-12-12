@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../core/audio/app_audio_handler.dart';
 import '../../../core/audio/player_providers.dart';
@@ -20,12 +21,18 @@ class MiniPlayerWidget extends ConsumerWidget {
     final load =
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
     final posData = ref.watch(positionDataProvider).valueOrNull;
+    final processing = ref.watch(processingStateProvider).valueOrNull;
+    final switching = load == TrackLoadState.switching;
+    final showPreparing =
+        load == TrackLoadState.loading &&
+        processing == ProcessingState.loading &&
+        (posData?.position ?? Duration.zero) == Duration.zero;
     final palette =
         ref.watch(dynamicPaletteProvider).valueOrNull ??
         DynamicPaletteColors.fallback;
 
     final progress =
-        (load == TrackLoadState.ready &&
+        ((load == TrackLoadState.ready || switching) &&
             posData != null &&
             posData.duration.inMilliseconds > 0)
         ? (posData.position.inMilliseconds / posData.duration.inMilliseconds)
@@ -89,7 +96,9 @@ class MiniPlayerWidget extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            load.message ?? track.artist,
+                            showPreparing
+                                ? 'Đang chuẩn bị phát…'
+                                : load.message ?? track.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -109,7 +118,7 @@ class MiniPlayerWidget extends ConsumerWidget {
                         color: Colors.white,
                         size: 34,
                       ),
-                      onPressed: load == TrackLoadState.loading
+                      onPressed: load == TrackLoadState.loading || switching
                           ? null
                           : () {
                               final handler = ref.read(audioHandlerProvider);
@@ -138,7 +147,7 @@ class MiniPlayerWidget extends ConsumerWidget {
                   bottom: Radius.circular(16),
                 ),
                 child: LinearProgressIndicator(
-                  value: load == TrackLoadState.loading ? null : progress,
+                  value: showPreparing ? null : progress,
                   minHeight: 2.5,
                   backgroundColor: Colors.white.withValues(alpha: 0.12),
                   valueColor: AlwaysStoppedAnimation<Color>(palette.primary),

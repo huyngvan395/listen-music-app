@@ -67,6 +67,13 @@ class _TestPlayer extends AudioPlayer {
   final errors = StreamController<PlayerException>.broadcast();
   int playCount = 0;
   int? errorCode;
+  bool rejectEverySource = false;
+  Future<void> Function(AudioSource)? beforeLoad;
+  Duration fakePosition = Duration.zero;
+  final playbackStarts = <Duration?>[];
+
+  @override
+  Duration get position => fakePosition;
   Duration directDuration = const Duration(seconds: 225);
 
   @override
@@ -80,7 +87,10 @@ class _TestPlayer extends AudioPlayer {
     Duration? initialPosition,
   }) async {
     loaded.add(audioSource);
-    if (loadedUrls.last == _direct && errorCode != null) {
+    playbackStarts.add(initialPosition);
+    await beforeLoad?.call(audioSource);
+    if ((rejectEverySource || loadedUrls.last == _direct) &&
+        errorCode != null) {
       throw PlayerException(errorCode!, 'HTTP $errorCode', 0);
     }
     if (loadedUrls.last == _direct) return directDuration;
@@ -350,26 +360,91 @@ void main() {
     expect(handler.currentTrack?.id, 'new');
   });
 
-  test('retries HLS if an already opened audio stream fails', () async {
-    final player = _TestPlayer();
-    final finished = Completer<void>();
-    final handler = AppAudioHandler(player: player);
-    handler.resolveAudio = (track) => Stream.fromIterable([
-      _audio(track, _direct),
-      _audio(track, _hls, hls: true),
-    ]);
-    handler.onAudioLoaded = (_, audio) {
-      if (audio.isHls) finished.complete();
-    };
-    addTearDown(handler.disposeHandler);
+  test(
+    'switches once at 00:02, evicts the failed URL and ignores duplicate errors',
+    () async {
+      final player = _TestPlayer();
+      final hlsStarted = Completer<void>();
+      final allowHls = Completer<void>();
+      final switched = Completer<void>();
+      final cache = <Uri>{};
+      final rejected = <Uri>[];
+      var resolutions = 0;
+      player.beforeLoad = (source) async {
+        if (source is HlsAudioSource) {
+          hlsStarted.complete();
+          await allowHls.future;
+        }
+      };
+      final handler = AppAudioHandler(player: player);
+      handler.resolveAudio = (track) {
+        resolutions++;
+        return Stream.fromIterable([
+          _audio(track, _direct),
+          _audio(track, _direct),
+          _audio(track, _hls, hls: true),
+        ]);
+      };
+      handler.onAudioLoaded = (_, audio) {
+        cache.add(audio.url);
+        if (audio.isHls) switched.complete();
+      };
+      handler.onAudioRejected = (audio) {
+        cache.remove(audio.url);
+        rejected.add(audio.url);
+      };
+      addTearDown(handler.disposeHandler);
 
-    await handler.playTrack(_song);
-    player.errors.add(PlayerException(403, 'Media access expired', 0));
-    await finished.future.timeout(const Duration(seconds: 2));
+      await handler.playTrack(_song);
+      expect(cache, {_direct});
+      player.fakePosition = const Duration(seconds: 2);
+      player.errors.add(PlayerException(403, 'HTTP 403', 0));
+      await hlsStarted.future.timeout(const Duration(seconds: 2));
+      expect(await handler.trackLoadStream.first, TrackLoadState.switching);
+      expect(cache, isEmpty);
+      player.errors.add(PlayerException(403, 'HTTP 403', 0));
+      player.errors.add(PlayerException(403, 'HTTP 403', 0));
+      await Future<void>.delayed(Duration.zero);
+      allowHls.complete();
+      await switched.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
 
-    expect(player.loadedUrls, [_direct, _hls]);
-    expect(player.playCount, 2);
-  });
+      expect(player.loadedUrls, [_direct, _hls]);
+      expect(player.playbackStarts, [
+        Duration.zero,
+        const Duration(seconds: 2),
+      ]);
+      expect(player.playCount, 2);
+      expect(resolutions, 1);
+      expect(rejected, [_direct]);
+      expect(cache, {_hls});
+    },
+  );
+
+  test(
+    'stops after three distinct sources and retains the last HTTP error',
+    () async {
+      final player = _TestPlayer()
+        ..errorCode = 403
+        ..rejectEverySource = true;
+      final handler = AppAudioHandler(player: player)
+        ..resolveAudio = (track) => Stream.fromIterable([
+          _audio(track, _direct),
+          _audio(track, _direct),
+          _audio(track, _hls, hls: true),
+          _audio(track, _other),
+          _audio(track, Uri.parse('https://example.test/fourth.m4a')),
+        ]);
+      addTearDown(handler.disposeHandler);
+
+      await handler.playTrack(_song);
+
+      expect(player.loadedUrls, [_direct, _hls, _other]);
+      expect(player.playCount, 0);
+      expect(await handler.trackLoadStream.first, TrackLoadState.failed);
+      expect((await handler.loadFailureStream.first)?.statusCode, 403);
+    },
+  );
 
   test(
     'search maps full duration and cover and retains Audius Lo-fi',

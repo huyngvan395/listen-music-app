@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
 
 import '../data/music_repository.dart';
 import '../models/playlist.dart';
@@ -20,6 +21,10 @@ final isPlayingProvider = StreamProvider<bool>((ref) {
 
 final trackLoadProvider = StreamProvider<TrackLoadState>((ref) {
   return ref.watch(audioHandlerProvider).trackLoadStream;
+});
+
+final processingStateProvider = StreamProvider<ProcessingState>((ref) {
+  return ref.watch(audioHandlerProvider).processingStateStream;
 });
 
 final trackLoadFailureProvider = StreamProvider<AudioStreamFailure?>((ref) {
