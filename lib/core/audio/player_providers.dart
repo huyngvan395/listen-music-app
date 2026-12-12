@@ -84,7 +84,7 @@ final countryChartProvider = FutureProvider.family<List<Track>, String>((
 
 /// Tự động tải lời bài hát đồng bộ (.lrc) cho bài hát đang phát
 final currentTrackLyricsProvider =
-    FutureProvider.family<String?, (Track, String?)>((ref, key) async {
+    FutureProvider.family<String?, (Track, String)>((ref, key) async {
       return ref.watch(musicRepositoryProvider).fetchLyricsForTrack(key.$1);
     });
 

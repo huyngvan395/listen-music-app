@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../utils/vietnamese_normalizer.dart';
+
 enum MusicGenre {
   vPop('V-Pop'),
   usUk('US-UK'),
@@ -12,6 +14,29 @@ enum MusicGenre {
 
   final String label;
   const MusicGenre(this.label);
+
+  static MusicGenre fromMetadata(String value, {MusicGenre fallback = usUk}) {
+    final text = VietnameseNormalizer.normalize(value);
+    if (RegExp(r'\b(lo fi|lofi|ambient)\b').hasMatch(text)) return lofi;
+    if (RegExp(r'\b(indie|alternative)\b').hasMatch(text)) return indie;
+    if (RegExp(r'\b(hip hop|hiphop|rap)\b').hasMatch(text)) return rapHipHop;
+    if (RegExp(
+      r'\b(electronic|edm|dance|remix|house|techno|dubstep)\b',
+    ).hasMatch(text)) {
+      return edm;
+    }
+    if (text.contains('ballad')) return ballad;
+    if (text.contains('k pop')) return kPop;
+    if (text.contains('v pop')) return vPop;
+    return fallback;
+  }
+
+  List<MoodType> get moods => switch (this) {
+    lofi => const [MoodType.focus, MoodType.sleep],
+    indie || ballad => const [MoodType.reflective],
+    rapHipHop || edm => const [MoodType.workout, MoodType.happy],
+    _ => const [MoodType.happy],
+  };
 }
 
 enum MoodType {
@@ -34,7 +59,8 @@ class Track {
   final String album;
   final String coverUrl;
   final String audioUrl;
-  final String? videoId;
+  final String? transcodingUrl;
+  final String? hlsTranscodingUrl;
   final Duration duration;
   final MusicGenre genre;
   final List<MoodType> moods;
@@ -51,7 +77,16 @@ class Track {
       ? audioUri(audioUrl)
       : null;
 
-  bool get hasStreamIdentity => videoId != null || audiusStream != null;
+  bool get hasSoundCloudStream =>
+      source == 'SoundCloud' &&
+      (transcodingUrl != null || hlsTranscodingUrl != null);
+
+  bool get hasStreamIdentity => hasSoundCloudStream || audiusStream != null;
+
+  (String, String) get recordingKey => (
+    VietnameseNormalizer.normalize(title),
+    VietnameseNormalizer.normalize(artist),
+  );
 
   static Uri? audioUri(String value) {
     final uri = Uri.tryParse(value);
@@ -69,7 +104,8 @@ class Track {
     required this.album,
     required this.coverUrl,
     required this.audioUrl,
-    this.videoId,
+    this.transcodingUrl,
+    this.hlsTranscodingUrl,
     required this.duration,
     required this.genre,
     this.moods = const [],
@@ -90,7 +126,8 @@ class Track {
     String? album,
     String? coverUrl,
     String? audioUrl,
-    String? videoId,
+    String? transcodingUrl,
+    String? hlsTranscodingUrl,
     Duration? duration,
     MusicGenre? genre,
     List<MoodType>? moods,
@@ -110,7 +147,8 @@ class Track {
       album: album ?? this.album,
       coverUrl: coverUrl ?? this.coverUrl,
       audioUrl: audioUrl ?? this.audioUrl,
-      videoId: videoId ?? this.videoId,
+      transcodingUrl: transcodingUrl ?? this.transcodingUrl,
+      hlsTranscodingUrl: hlsTranscodingUrl ?? this.hlsTranscodingUrl,
       duration: duration ?? this.duration,
       genre: genre ?? this.genre,
       moods: moods ?? this.moods,
@@ -133,7 +171,8 @@ class Track {
       'album': album,
       'coverUrl': coverUrl,
       'audioUrl': audioUrl,
-      'videoId': videoId,
+      'transcodingUrl': transcodingUrl,
+      'hlsTranscodingUrl': hlsTranscodingUrl,
       'durationMs': duration.inMilliseconds,
       'genre': genre.name,
       'moods': moods.map((m) => m.name).toList(),
@@ -150,17 +189,25 @@ class Track {
 
   factory Track.fromJson(Map<String, dynamic> json) {
     final id = json['id'] as String;
-    final source = json['source'] as String? ?? 'Audius';
+    final storedSource = json['source'] as String?;
+    final source = switch (storedSource) {
+      'SoundCloud' || 'Audius' => storedSource!,
+      null when id.startsWith('audius_') => 'Audius',
+      _ => 'Danh mục',
+    };
     return Track(
       id: id,
       title: json['title'] as String,
       artist: json['artist'] as String,
-      album: json['album'] as String? ?? 'Single',
+      album: source == 'Danh mục' && json['album'] == storedSource
+          ? 'Single'
+          : json['album'] as String? ?? 'Single',
       coverUrl: json['coverUrl'] as String,
       audioUrl: source == 'Audius' && id.startsWith('audius_')
           ? json['audioUrl'] as String? ?? ''
           : '',
-      videoId: json['videoId'] as String?,
+      transcodingUrl: json['transcodingUrl'] as String?,
+      hlsTranscodingUrl: json['hlsTranscodingUrl'] as String?,
       duration: Duration(milliseconds: json['durationMs'] as int? ?? 0),
       genre: MusicGenre.values.firstWhere(
         (g) => g.name == json['genre'],

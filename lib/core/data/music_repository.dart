@@ -7,9 +7,11 @@ import '../models/playlist.dart';
 import '../models/resolved_audio.dart';
 import '../models/track.dart';
 import '../utils/vietnamese_normalizer.dart';
+import 'audius_service.dart';
 import 'curated_catalog.dart';
 import 'full_audio_resolver.dart';
 import 'remote_music_service.dart';
+import 'soundcloud_service.dart';
 
 class SmartSearchResult {
   final Track? topTrack;
@@ -38,7 +40,7 @@ class SmartSearchResult {
 }
 
 class MusicRepository {
-  final RemoteMusicService _remote;
+  late final RemoteMusicService _remote;
   final SharedPreferences _prefs;
 
   static const _favKey = 'soundwave_favorites_v1';
@@ -55,9 +57,11 @@ class MusicRepository {
   Future<List<Track>>? _catalogRequest;
 
   MusicRepository({required Dio dio, required SharedPreferences prefs})
-    : _remote = RemoteMusicService(dio),
-      _prefs = prefs {
-    _fullAudioResolver = FullAudioResolver(_remote);
+    : _prefs = prefs {
+    final soundCloud = SoundCloudService(dio, prefs);
+    final audius = AudiusService(dio);
+    _remote = RemoteMusicService(dio, soundCloud: soundCloud, audius: audius);
+    _fullAudioResolver = FullAudioResolver(soundCloud, audius);
   }
 
   Future<List<Track>> getAllTracks({bool forceRefresh = false}) {
@@ -166,11 +170,6 @@ class MusicRepository {
 
   Future<void> preloadAudio(Track track) => _fullAudioResolver.preload(track);
 
-  void confirmAudio(Track track, ResolvedAudio source) =>
-      _fullAudioResolver.confirm(track, source);
-
-  void rejectAudio(ResolvedAudio source) => _fullAudioResolver.reject(source);
-
   SmartSearchResult localSearch(String query) {
     final tracks = _rankTracks(
       query,
@@ -205,7 +204,12 @@ class MusicRepository {
       }),
     );
 
-    final online = pages.expand((page) => page.tracks).toList();
+    final preferred = RemoteMusicService.preferredSource(trimmed);
+    final candidates = pages.expand((page) => page.tracks);
+    final online = [
+      ...candidates.where((track) => track.source == preferred),
+      ...candidates.where((track) => track.source != preferred),
+    ];
     final tracks = previous == null
         ? _rankTracks(trimmed, [
             ...online,
@@ -233,22 +237,18 @@ class MusicRepository {
 
   List<Track> _deduplicate(Iterable<Track> tracks) {
     final byRecording = <(String, String), Track>{};
+    final ids = <String>{};
     for (final track in tracks) {
-      final key = (
-        VietnameseNormalizer.normalize(track.title),
-        VietnameseNormalizer.normalize(track.artist),
-      );
+      if (!ids.add(track.id)) continue;
+      final key = track.recordingKey;
       final old = byRecording[key];
       if (old == null) {
         byRecording[key] = track;
         continue;
       }
-      final (primary, other) = old.videoId == null && track.videoId != null
-          ? (track, old)
-          : (old, track);
-      byRecording[key] = primary.copyWith(
-        coverUrl: primary.coverUrl.isEmpty ? other.coverUrl : null,
-      );
+      if (old.coverUrl.isEmpty && track.coverUrl.isNotEmpty) {
+        byRecording[key] = old.copyWith(coverUrl: track.coverUrl);
+      }
     }
     return byRecording.values.toList();
   }
@@ -261,6 +261,7 @@ class MusicRepository {
     final scored = <({Track track, double score, int order})>[];
     var order = 0;
     final normalizedQuery = VietnameseNormalizer.normalize(query);
+    final preferred = RemoteMusicService.preferredSource(query);
     for (final track in _deduplicate(tracks)) {
       final scores = [
         VietnameseNormalizer.matchScore(query, track.title),
@@ -280,7 +281,8 @@ class MusicRepository {
         _ => scores.reduce((a, b) => a > b ? a : b),
       };
       if (score >= 0.35) {
-        scored.add((track: track, score: score, order: order++));
+        final sourceBonus = track.source == preferred ? 0.08 : 0.0;
+        scored.add((track: track, score: score + sourceBonus, order: order++));
       }
     }
     scored.sort((a, b) {

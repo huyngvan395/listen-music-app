@@ -93,7 +93,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         ref.watch(sleepTimerProvider).valueOrNull ?? const SleepTimerState();
     final isFavorite = ref.watch(favoritesProvider).contains(track.id);
     final fetchedLrc = ref
-        .watch(currentTrackLyricsProvider((track, track.videoId)))
+        .watch(currentTrackLyricsProvider((track, track.source)))
         .valueOrNull;
     final lyrics = LrcParser.parse(fetchedLrc ?? track.lrcLyrics);
 
@@ -132,7 +132,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 ),
               ),
               Text(
-                track.album,
+                track.source,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

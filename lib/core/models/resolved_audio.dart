@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'package:dio/dio.dart';
 
 import 'track.dart';
 
@@ -8,15 +8,11 @@ class ResolvedAudio {
   final Track track;
   final Uri url;
   final bool isHls;
-  final Map<String, String> headers;
-  final StreamInfo? youtubeStream;
 
   const ResolvedAudio({
     required this.track,
     required this.url,
     this.isHls = false,
-    this.headers = const {},
-    this.youtubeStream,
   });
 }
 
@@ -30,6 +26,11 @@ class AudioStreamFailure implements Exception {
   factory AudioStreamFailure.from(Object error) {
     if (error is AudioStreamFailure) return error;
     if (error is TimeoutException) return const AudioStreamFailure('Timeout');
+    if (error case DioException(
+      response: Response(statusCode: final int status),
+    )) {
+      return AudioStreamFailure.http(status);
+    }
     final code = RegExp(
       r'\b(?:HTTP(?: status)?|code|returned)\s*[:=]?\s*([45]\d{2})\b',
       caseSensitive: false,

@@ -185,7 +185,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     const SizedBox(height: 22),
 
-                    // Bảng xếp hạng YouTube Music theo khu vực
+                    // Bảng xếp hạng theo khu vực
                     const _SectionHeader(title: 'Bảng xếp hạng theo Quốc gia'),
                     SizedBox(
                       height: 44,
