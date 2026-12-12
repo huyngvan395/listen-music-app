@@ -8,6 +8,7 @@ class SoundCloudService {
   static const _apiHost = 'api-v2.soundcloud.com';
   static const _preferencesKey = 'soundcloud_client_id';
   static const _pageSize = 40;
+  static const _webApiBaseUrl = String.fromEnvironment('WEB_API_BASE_URL');
   static const _browserHeaders = {
     'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -31,6 +32,7 @@ class SoundCloudService {
   }
 
   Future<String> getClientId({String? rejected}) {
+    if (kIsWeb) return _getWebClientId();
     if (_discovery case final discovery?) return discovery;
     final current = _clientId;
     if (current != null && current != rejected) return Future.value(current);
@@ -39,13 +41,31 @@ class SoundCloudService {
     });
   }
 
+  Future<String> _getWebClientId() async {
+    final response = await _proxy({'action': 'client_id'});
+    final body = response.data;
+    if (body case {'client_id': final String id} when _validId.hasMatch(id)) {
+      return id;
+    }
+    throw const FormatException('SoundCloud client ID is unavailable');
+  }
+
+  Future<Response<dynamic>> _proxy(
+    Map<String, String> query, {
+    CancelToken? cancelToken,
+  }) {
+    final base = _webApiBaseUrl.isEmpty ? Uri.base : Uri.parse(_webApiBaseUrl);
+    final endpoint = base.resolve('/api/sc').replace(queryParameters: query);
+    return _dio.getUri<dynamic>(endpoint, cancelToken: cancelToken);
+  }
+
   Future<String> _discoverClientId(String? rejected) async {
     if (rejected != null) {
       _clientId = null;
       await _prefs.remove(_preferencesKey);
     }
     final options = Options(
-      headers: kIsWeb ? null : _browserHeaders,
+      headers: _browserHeaders,
       receiveTimeout: const Duration(seconds: 5),
     );
     final home = await _dio.get<String>(
@@ -108,11 +128,17 @@ class SoundCloudService {
     MusicGenre fallbackGenre = MusicGenre.usUk,
     String country = 'GLOBAL',
   }) async {
-    final response = await _get(
-      Uri.https(_apiHost, '/search/tracks'),
-      query: {'q': query, 'limit': '$_pageSize', 'offset': '$offset'},
-      cancelToken: cancelToken,
-    );
+    final parameters = {'q': query, 'limit': '$_pageSize', 'offset': '$offset'};
+    final response = kIsWeb
+        ? await _proxy({
+            'action': 'search',
+            ...parameters,
+          }, cancelToken: cancelToken)
+        : await _get(
+            Uri.https(_apiHost, '/search/tracks'),
+            query: parameters,
+            cancelToken: cancelToken,
+          );
     final body = response.data;
     if (body is! Map || body['collection'] is! List) {
       throw const FormatException('Invalid SoundCloud search response');
@@ -140,7 +166,9 @@ class SoundCloudService {
     if (!_isTranscodingUrl(transcodingUrl)) {
       throw const FormatException('Invalid SoundCloud transcoding URL');
     }
-    final response = await _get(transcodingUrl);
+    final response = kIsWeb
+        ? await _proxy({'action': 'resolve', 'url': transcodingUrl.toString()})
+        : await _get(transcodingUrl);
     final body = response.data;
     final url = body is Map
         ? Track.audioUri(body['url']?.toString() ?? '')

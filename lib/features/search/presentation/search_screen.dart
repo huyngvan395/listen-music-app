@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/audio/player_providers.dart';
 import '../../../core/data/curated_catalog.dart';
@@ -13,7 +14,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/track_tile.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key});
+  final String initialQuery;
+
+  const SearchScreen({super.key, this.initialQuery = ''});
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -36,6 +39,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void initState() {
     super.initState();
     _history = _repository.getSearchHistory();
+    if (widget.initialQuery.trim().isNotEmpty) {
+      _applyRouteQuery(widget.initialQuery);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialQuery != oldWidget.initialQuery) {
+      _applyRouteQuery(widget.initialQuery);
+    }
+  }
+
+  void _applyRouteQuery(String query) {
+    _setQueryText(query);
+    _onQueryChanged(query, immediately: true);
   }
 
   @override
@@ -112,12 +131,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void _commitQuery(String query) {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
-    _controller.value = TextEditingValue(
-      text: trimmed,
-      selection: TextSelection.collapsed(offset: trimmed.length),
-    );
+    _setQueryText(trimmed);
     _onQueryChanged(trimmed, immediately: true);
+    if (widget.initialQuery != trimmed) {
+      context.go(
+        Uri(path: '/search', queryParameters: {'q': trimmed}).toString(),
+      );
+    }
     unawaited(_saveQuery(trimmed));
+  }
+
+  void _setQueryText(String value) {
+    _controller.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
   }
 
   void _playResult(int index) {
@@ -153,6 +181,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         onPressed: () {
                           _controller.clear();
                           _onQueryChanged('');
+                          if (widget.initialQuery.isNotEmpty) {
+                            context.go('/search');
+                          }
                         },
                       )
                     : null,

@@ -1,38 +1,24 @@
 <!DOCTYPE html>
-<html>
+<html lang="vi">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
-  <base href="$FLUTTER_BASE_HREF">
-
+  <base href="/">
   <meta charset="UTF-8">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
-
-  <!-- iOS meta tags & icons -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Nghe nhạc, khám phá bảng xếp hạng và tập trung cùng SoundWave.">
+  <meta name="theme-color" content="#0B0E14">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="listen_music_app">
+  <meta name="apple-mobile-web-app-title" content="SoundWave">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
-
-  <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
-
-  <title>listen_music_app</title>
+  <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
+  <title>SoundWave - Nghe nhạc trực tuyến</title>
 </head>
 <body>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"
+          integrity="sha384-OYXwUsBNRex9vwWB4Qxhv5BJQXmysScivKT6Q/AC3xiCOcczxtUcVMrTZ4DbM7M2"
+          crossorigin="anonymous" defer></script>
+  <script src="soundwave_hls.js" defer></script>
+  <script src="flutter_bootstrap.js" defer></script>
 </body>
 </html>

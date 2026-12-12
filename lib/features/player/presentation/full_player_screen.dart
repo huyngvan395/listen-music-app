@@ -1,6 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../core/audio/app_audio_handler.dart';
@@ -22,7 +24,7 @@ class FullPlayerScreen extends ConsumerWidget {
     if (track == null) {
       return Scaffold(
         backgroundColor: AppTheme.background,
-        appBar: AppBar(),
+        appBar: AppBar(leading: BackButton(onPressed: () => _close(context))),
         body: const Center(child: Text('Chưa có bài hát nào đang phát')),
       );
     }
@@ -61,6 +63,11 @@ class FullPlayerScreen extends ConsumerWidget {
         ? 0
         : posData.duration.inMilliseconds;
 
+    final playerPadding = ((MediaQuery.sizeOf(context).width - 772) / 2).clamp(
+      24.0,
+      double.infinity,
+    );
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 500),
       decoration: BoxDecoration(
@@ -75,7 +82,7 @@ class FullPlayerScreen extends ConsumerWidget {
         appBar: AppBar(
           leading: IconButton(
             icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => _close(context),
           ),
           centerTitle: true,
           title: Column(
@@ -109,7 +116,7 @@ class FullPlayerScreen extends ConsumerWidget {
         ),
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: EdgeInsets.symmetric(horizontal: playerPadding),
             child: Column(
               children: [
                 const SizedBox(height: 10),
@@ -363,6 +370,14 @@ class FullPlayerScreen extends ConsumerWidget {
     );
   }
 
+  void _close(BuildContext context) {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/');
+    }
+  }
+
   Widget _buildArtworkView(Track track, DynamicPaletteColors palette) {
     return Center(
       child: AspectRatio(
@@ -391,6 +406,10 @@ class FullPlayerScreen extends ConsumerWidget {
   }
 
   void _showLyricsSheet(BuildContext context, {bool tracklist = false}) {
+    if (kIsWeb) {
+      context.push(tracklist ? '/lyrics?tab=tracklist' : '/lyrics');
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,

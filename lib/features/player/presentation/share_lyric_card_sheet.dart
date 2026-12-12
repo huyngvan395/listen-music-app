@@ -1,10 +1,8 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/models/lyric_line.dart';
@@ -49,18 +47,17 @@ class _ShareLyricCardSheetState extends State<ShareLyricCardSheet> {
       if (boundary == null) return;
 
       final image = await boundary.toImage(pixelRatio: 3.0);
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      final byteData = await image
+          .toByteData(format: ui.ImageByteFormat.png)
+          .whenComplete(image.dispose);
       if (byteData == null) return;
 
       final bytes = byteData.buffer.asUint8List();
-      final tempDir = await getTemporaryDirectory();
-      final file = File(
-        '${tempDir.path}/lyric_card_${DateTime.now().millisecondsSinceEpoch}.png',
-      );
-      await file.writeAsBytes(bytes);
-
       await Share.shareXFiles(
-        [XFile(file.path)],
+        [XFile.fromData(bytes, mimeType: 'image/png')],
+        fileNameOverrides: [
+          'lyric_card_${DateTime.now().millisecondsSinceEpoch}.png',
+        ],
         text: '${widget.track.title} - ${widget.track.artist} | SoundWave',
       );
     } catch (e) {
@@ -117,10 +114,9 @@ class _ShareLyricCardSheetState extends State<ShareLyricCardSheet> {
                       ),
                     ),
                     FilledButton.icon(
-                      onPressed:
-                          selectedLines.isEmpty || _isExporting
-                              ? null
-                              : _shareCard,
+                      onPressed: selectedLines.isEmpty || _isExporting
+                          ? null
+                          : _shareCard,
                       icon: _isExporting
                           ? const SizedBox(
                               width: 16,
@@ -134,7 +130,10 @@ class _ShareLyricCardSheetState extends State<ShareLyricCardSheet> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 8,
+                ),
                 child: RepaintBoundary(
                   key: _cardKey,
                   child: Container(
@@ -195,7 +194,9 @@ class _ShareLyricCardSheetState extends State<ShareLyricCardSheet> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 13,
-                                      color: Colors.white.withValues(alpha: 0.8),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.8,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -253,7 +254,10 @@ class _ShareLyricCardSheetState extends State<ShareLyricCardSheet> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 4,
+                ),
                 child: Row(
                   children: [
                     Text(
@@ -280,8 +284,9 @@ class _ShareLyricCardSheetState extends State<ShareLyricCardSheet> {
                         line.text,
                         style: TextStyle(
                           color: selected ? Colors.white : Colors.white70,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.normal,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.normal,
                         ),
                       ),
                       onChanged: (val) {

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -133,6 +134,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> _configureAudioSession() async {
+    if (kIsWeb) return;
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
   }
@@ -358,10 +360,13 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     Duration position,
   ) async {
     try {
-      final source =
-          audio.isHls && !audio.url.path.toLowerCase().endsWith('.m3u8')
-          ? HlsAudioSource(audio.url)
-          : AudioSource.uri(audio.url);
+      // Chromium needs HLS.js for HLS URLs handed to just_audio's audio element.
+      final url = kIsWeb && audio.isHls
+          ? audio.url.replace(fragment: 'soundwave-hls')
+          : audio.url;
+      final source = audio.isHls && !url.path.toLowerCase().endsWith('.m3u8')
+          ? HlsAudioSource(url)
+          : AudioSource.uri(url);
       final duration = await _runNative(request, () async {
         try {
           return await _player
@@ -692,6 +697,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 }
 
 Future<AppAudioHandler> initAppAudioHandler() async {
+  if (kIsWeb) return AppAudioHandler();
   try {
     return await AudioService.init(
       builder: () => AppAudioHandler(),
@@ -703,7 +709,7 @@ Future<AppAudioHandler> initAppAudioHandler() async {
       ),
     );
   } catch (_) {
-    // Fallback trên nền tảng desktop/web nếu AudioService không khả dụng
+    // Fallback khi nền tảng không hỗ trợ AudioService.
     return AppAudioHandler();
   }
 }

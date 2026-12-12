@@ -1,12 +1,13 @@
 {
-    "name": "listen_music_app",
-    "short_name": "listen_music_app",
-    "start_url": ".",
+    "name": "SoundWave - Nghe nhạc trực tuyến",
+    "short_name": "SoundWave",
+    "start_url": "/",
+    "scope": "/",
+    "lang": "vi",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#0B0E14",
+    "theme_color": "#0B0E14",
+    "description": "Nghe nhạc, khám phá bảng xếp hạng và tập trung cùng SoundWave.",
     "prefer_related_applications": false,
     "icons": [
         {

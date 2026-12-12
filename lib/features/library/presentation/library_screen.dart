@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/audio/player_providers.dart';
 import '../../../core/data/music_repository.dart';
@@ -127,8 +128,11 @@ class LibraryScreen extends ConsumerWidget {
                             onPressed: () =>
                                 _playPlaylist(context, ref, pl, allTracks),
                           ),
-                          onTap: () =>
-                              _showPlaylistTracks(context, ref, pl, allTracks),
+                          onTap: () => context.push(
+                            Uri(
+                              pathSegments: ['', 'playlist', pl.id],
+                            ).toString(),
+                          ),
                         ),
                       );
                     },
@@ -167,7 +171,7 @@ class LibraryScreen extends ConsumerWidget {
     Playlist pl,
     List<Track> allTracks,
   ) async {
-    final tracks = allTracks.where((t) => pl.trackIds.contains(t.id)).toList();
+    final tracks = _playlistTracks(pl, allTracks);
     if (tracks.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Playlist này chưa có bài hát nào')),
@@ -175,90 +179,6 @@ class LibraryScreen extends ConsumerWidget {
       return;
     }
     await ref.read(audioHandlerProvider).setQueueAndPlay(tracks);
-  }
-
-  void _showPlaylistTracks(
-    BuildContext context,
-    WidgetRef ref,
-    Playlist pl,
-    List<Track> allTracks,
-  ) {
-    final tracks = allTracks.where((t) => pl.trackIds.contains(t.id)).toList();
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppTheme.surface,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.6,
-        maxChildSize: 0.9,
-        minChildSize: 0.4,
-        expand: false,
-        builder: (_, controller) => Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          pl.name,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        if (pl.description.isNotEmpty)
-                          Text(
-                            pl.description,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: Colors.white60,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (tracks.isNotEmpty)
-                    FilledButton.icon(
-                      onPressed: () {
-                        ref.read(audioHandlerProvider).setQueueAndPlay(tracks);
-                        Navigator.pop(context);
-                      },
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Phát'),
-                    ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: tracks.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'Chưa có bài hát trong playlist này',
-                        style: TextStyle(color: Colors.white60),
-                      ),
-                    )
-                  : ListView.builder(
-                      controller: controller,
-                      itemCount: tracks.length,
-                      itemBuilder: (_, idx) => TrackTile(
-                        track: tracks[idx],
-                        onTap: () => ref
-                            .read(audioHandlerProvider)
-                            .setQueueAndPlay(tracks, initialIndex: idx),
-                      ),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   void _showCreatePlaylistDialog(BuildContext context, WidgetRef ref) {
@@ -304,4 +224,73 @@ class LibraryScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+class PlaylistScreen extends ConsumerWidget {
+  final String id;
+
+  const PlaylistScreen({super.key, required this.id});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playlists = ref.watch(playlistsProvider);
+    final catalog = ref.watch(catalogProvider);
+    final playlist = playlists.valueOrNull
+        ?.where((item) => item.id == id)
+        .firstOrNull;
+    final tracks = playlist == null
+        ? const <Track>[]
+        : _playlistTracks(
+            playlist,
+            ref.watch(musicRepositoryProvider).getKnownTracks(),
+          );
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: BackButton(
+          onPressed: () =>
+              context.canPop() ? context.pop() : context.go('/library'),
+        ),
+        title: Text(playlist?.name ?? 'Playlist'),
+        actions: [
+          if (tracks.isNotEmpty)
+            IconButton(
+              tooltip: 'Phát playlist',
+              icon: const Icon(Icons.play_arrow),
+              onPressed: () =>
+                  ref.read(audioHandlerProvider).setQueueAndPlay(tracks),
+            ),
+        ],
+      ),
+      body:
+          playlists.isLoading ||
+              (tracks.isEmpty && playlist != null && catalog.isLoading)
+          ? const Center(child: CircularProgressIndicator())
+          : playlist == null
+          ? const Center(child: Text('Không tìm thấy playlist'))
+          : tracks.isEmpty
+          ? const Center(child: Text('Chưa có bài hát trong playlist này'))
+          : ListView(
+              children: [
+                if (playlist.description.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Text(playlist.description),
+                  ),
+                for (final (index, track) in tracks.indexed)
+                  TrackTile(
+                    track: track,
+                    onTap: () => ref
+                        .read(audioHandlerProvider)
+                        .setQueueAndPlay(tracks, initialIndex: index),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+List<Track> _playlistTracks(Playlist playlist, List<Track> tracks) {
+  final byId = {for (final track in tracks) track.id: track};
+  return [for (final id in playlist.trackIds) ?byId[id]];
 }

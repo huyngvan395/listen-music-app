@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../core/audio/app_audio_handler.dart';
@@ -8,7 +9,6 @@ import '../../../core/audio/player_providers.dart';
 import '../../../core/theme/dynamic_palette_provider.dart';
 import '../../../core/utils/duration_formatter.dart';
 import '../../../core/widgets/glass_container.dart';
-import 'full_player_screen.dart';
 
 class MiniPlayerWidget extends ConsumerWidget {
   const MiniPlayerWidget({super.key});
@@ -44,10 +44,10 @@ class MiniPlayerWidget extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       child: GestureDetector(
-        onTap: () => openFullPlayer(context),
+        onTap: () => context.push('/player'),
         onVerticalDragEnd: (details) {
           if ((details.primaryVelocity ?? 0) < -200) {
-            openFullPlayer(context);
+            context.push('/player');
           }
         },
         child: GlassContainer(
@@ -172,30 +172,6 @@ class MiniPlayerWidget extends ConsumerWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  static void openFullPlayer(BuildContext context) {
-    Navigator.of(context, rootNavigator: true).push(
-      PageRouteBuilder<void>(
-        opaque: false,
-        transitionDuration: const Duration(milliseconds: 340),
-        reverseTransitionDuration: const Duration(milliseconds: 280),
-        pageBuilder: (_, _, _) => const FullPlayerScreen(),
-        transitionsBuilder: (_, animation, _, child) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-          );
-          return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 1),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          );
-        },
       ),
     );
   }
