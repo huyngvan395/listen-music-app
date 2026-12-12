@@ -65,7 +65,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   final _loadState = BehaviorSubject.seeded(TrackLoadState.idle);
   static const _maxSourcesPerPlay = 3;
-  static const _loadBudget = Duration(seconds: 7);
+  static const _loadBudget = Duration(seconds: 15);
   final _activeDuration = BehaviorSubject<Duration?>.seeded(null);
   final _attemptedUrls = <Uri>{};
   final _switchPosition = BehaviorSubject<Duration?>.seeded(null);
