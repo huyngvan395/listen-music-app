@@ -69,6 +69,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final isPlaying = ref.watch(isPlayingProvider).valueOrNull ?? false;
     final load =
         ref.watch(trackLoadProvider).valueOrNull ?? TrackLoadState.idle;
+    final loadFailure = ref.watch(trackLoadFailureProvider).valueOrNull;
     final currentPosition = ref.watch(positionDataProvider).valueOrNull;
     final canSeek = load == TrackLoadState.ready;
     final posData =
@@ -227,6 +228,20 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       message,
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white70),
+                    ),
+                  ),
+                if ((load == TrackLoadState.failed ||
+                        load == TrackLoadState.unavailable) &&
+                    loadFailure != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Lỗi: ${loadFailure.detail}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                      ),
                     ),
                   ),
                 const SizedBox(height: 10),
