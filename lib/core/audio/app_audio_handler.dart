@@ -51,6 +51,7 @@ class PositionData {
 /// hỗ trợ chạy nền, điều khiển ngoài Lockscreen / Notification, Queue, Speed & Sleep Timer.
 class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   final AudioPlayer _player;
+  late final StreamSubscription<PlaybackState> _playbackEvents;
 
   final BehaviorSubject<List<Track>> _queueTracksSubject =
       BehaviorSubject.seeded(const []);
@@ -137,7 +138,9 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   void _listenToPlayer() {
-    _player.playbackEventStream.map(_transformEvent).pipe(playbackState);
+    _playbackEvents = _player.playbackEventStream
+        .map(_transformEvent)
+        .listen(playbackState.add);
     _player.errorStream.listen((error) {
       final audio = _loadedAudio;
       if (audio != null) {
@@ -154,6 +157,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
+    if (currentIndex < 0) return PlaybackState();
     return PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
@@ -542,7 +546,17 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _loadedAudio = null;
     _loadState.add(TrackLoadState.idle);
     await _runNative(request, _player.stop);
-    await super.stop();
+    if (request == _playRequest) await super.stop();
+  }
+
+  Future<void> dismissPlayer() async {
+    _currentIndexSubject.add(-1);
+    mediaItem.add(null);
+    _loadFailure.add(null);
+    _activeDuration.add(null);
+    cancelSleepTimer();
+    playbackState.add(PlaybackState());
+    await stop();
   }
 
   @override
@@ -662,6 +676,7 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     _sleepTimer?.cancel();
     _cancelSources();
     await _nativeOperation;
+    await _playbackEvents.cancel();
     await _player.dispose();
     await _queueTracksSubject.close();
     await _currentIndexSubject.close();

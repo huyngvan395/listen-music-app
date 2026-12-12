@@ -5,56 +5,19 @@ import 'package:just_audio/just_audio.dart' show ProcessingState;
 
 import '../../../core/audio/app_audio_handler.dart';
 import '../../../core/audio/player_providers.dart';
-import '../../../core/models/lyric_line.dart';
 import '../../../core/models/track.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/dynamic_palette_provider.dart';
-import '../../../core/utils/lrc_parser.dart';
+import '../../../core/utils/duration_formatter.dart';
+import '../../../core/utils/mix_chapter_parser.dart';
 import '../../../core/widgets/glass_container.dart';
-import 'share_lyric_card_sheet.dart';
+import 'player_lyrics_sheet.dart';
 
-class FullPlayerScreen extends ConsumerStatefulWidget {
+class FullPlayerScreen extends ConsumerWidget {
   const FullPlayerScreen({super.key});
 
   @override
-  ConsumerState<FullPlayerScreen> createState() => _FullPlayerScreenState();
-}
-
-class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
-  bool _showLyrics = false;
-  final ScrollController _lyricsScrollController = ScrollController();
-  int _lastActiveLyricIndex = -1;
-
-  @override
-  void dispose() {
-    _lyricsScrollController.dispose();
-    super.dispose();
-  }
-
-  String _formatDuration(Duration d) {
-    final minutes = d.inMinutes.toString().padLeft(2, '0');
-    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
-  }
-
-  void _scrollToLyric(int index) {
-    if (index == _lastActiveLyricIndex || index < 0) return;
-    _lastActiveLyricIndex = index;
-    if (_lyricsScrollController.hasClients) {
-      final targetOffset = (index * 46.0 - 90).clamp(
-        0.0,
-        _lyricsScrollController.position.maxScrollExtent,
-      );
-      _lyricsScrollController.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final track = ref.watch(currentTrackProvider).valueOrNull;
     if (track == null) {
       return Scaffold(
@@ -92,17 +55,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final sleepTimer =
         ref.watch(sleepTimerProvider).valueOrNull ?? const SleepTimerState();
     final isFavorite = ref.watch(favoritesProvider).contains(track.id);
-    final fetchedLrc = ref
-        .watch(currentTrackLyricsProvider((track, track.source)))
-        .valueOrNull;
-    final lyrics = LrcParser.parse(fetchedLrc ?? track.lrcLyrics);
-
-    final activeLyricIdx = LrcParser.activeIndexAt(lyrics, posData.position);
-    if (_showLyrics && activeLyricIdx >= 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _scrollToLyric(activeLyricIdx);
-      });
-    }
+    final chapters = ref.watch(currentTrackChaptersProvider);
+    final chapter = currentChapterAt(chapters, posData.position);
+    final durationMs = posData.duration.isNegative
+        ? 0
+        : posData.duration.inMilliseconds;
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 500),
@@ -144,11 +101,9 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
           ),
           actions: [
             IconButton(
-              icon: Icon(
-                _showLyrics ? Icons.album_rounded : Icons.lyrics_rounded,
-              ),
-              tooltip: _showLyrics ? 'Xem ảnh bìa' : 'Xem lời bài hát',
-              onPressed: () => setState(() => _showLyrics = !_showLyrics),
+              icon: const Icon(Icons.lyrics_rounded),
+              tooltip: 'Xem lời bài hát',
+              onPressed: () => _showLyricsSheet(context),
             ),
           ],
         ),
@@ -158,14 +113,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             child: Column(
               children: [
                 const SizedBox(height: 10),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: _showLyrics
-                        ? _buildLyricsView(lyrics, activeLyricIdx, palette)
-                        : _buildArtworkView(track, palette),
-                  ),
-                ),
+                Expanded(child: _buildArtworkView(track, palette)),
                 const SizedBox(height: 18),
                 // Tiêu đề, nghệ sĩ & nút yêu thích
                 Row(
@@ -194,29 +142,26 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                               color: Colors.white.withValues(alpha: 0.72),
                             ),
                           ),
+                          if (chapter != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: InkWell(
+                                onTap: () =>
+                                    _showLyricsSheet(context, tracklist: true),
+                                child: Text(
+                                  'Đang phát: ${chapter.title}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: palette.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
-                    if (lyrics.isNotEmpty)
-                      IconButton(
-                        icon: const Icon(
-                          Icons.auto_awesome,
-                          color: Colors.white70,
-                        ),
-                        tooltip: 'Chia sẻ Lyric Card',
-                        onPressed: () {
-                          showModalBottomSheet<void>(
-                            context: context,
-                            isScrollControlled: true,
-                            backgroundColor: Colors.transparent,
-                            builder: (_) => ShareLyricCardSheet(
-                              track: track,
-                              lyrics: lyrics,
-                              palette: palette,
-                            ),
-                          );
-                        },
-                      ),
                     IconButton(
                       icon: Icon(
                         isFavorite ? Icons.favorite : Icons.favorite_border,
@@ -256,13 +201,13 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 // Thanh tua thời gian
                 Slider(
                   value: posData.position.inMilliseconds
-                      .clamp(0, posData.duration.inMilliseconds)
+                      .clamp(0, durationMs)
                       .toDouble(),
-                  max: posData.duration.inMilliseconds > 0
-                      ? posData.duration.inMilliseconds.toDouble()
-                      : 1.0,
+                  max: durationMs > 0 ? durationMs.toDouble() : 1.0,
                   activeColor: palette.primary,
-                  onChanged: !canSeek || posData.duration == Duration.zero
+                  semanticFormatterCallback: (value) =>
+                      formatDuration(Duration(milliseconds: value.round())),
+                  onChanged: !canSeek || durationMs == 0
                       ? null
                       : (value) {
                           ref
@@ -276,16 +221,14 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        _formatDuration(posData.position),
+                        formatDuration(posData.position),
                         style: const TextStyle(
                           fontSize: 12,
                           color: Colors.white70,
                         ),
                       ),
                       Text(
-                        posData.duration == Duration.zero
-                            ? '–:–'
-                            : _formatDuration(posData.duration),
+                        formatDuration(posData.duration),
                         style: const TextStyle(
                           fontSize: 12,
                           color: Colors.white70,
@@ -383,13 +326,13 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
                       TextButton.icon(
-                        onPressed: () => _showSpeedDialog(context, speed),
+                        onPressed: () => _showSpeedDialog(context, ref, speed),
                         icon: const Icon(Icons.speed, size: 18),
                         label: Text('${speed}x'),
                       ),
                       TextButton.icon(
                         onPressed: () =>
-                            _showSleepTimerSheet(context, sleepTimer),
+                            _showSleepTimerSheet(context, ref, sleepTimer),
                         icon: Icon(
                           Icons.bedtime_outlined,
                           size: 18,
@@ -399,7 +342,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                           sleepTimer.stopAfterCurrentTrack
                               ? 'Hết bài'
                               : (sleepTimer.remaining != null
-                                    ? _formatDuration(sleepTimer.remaining!)
+                                    ? formatDuration(sleepTimer.remaining!)
                                     : 'Hẹn giờ'),
                         ),
                       ),
@@ -422,7 +365,6 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
 
   Widget _buildArtworkView(Track track, DynamicPaletteColors palette) {
     return Center(
-      key: const ValueKey('artwork'),
       child: AspectRatio(
         aspectRatio: 1,
         child: Container(
@@ -448,66 +390,21 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     );
   }
 
-  Widget _buildLyricsView(
-    List<LyricLine> lyrics,
-    int activeIdx,
-    DynamicPaletteColors palette,
-  ) {
-    if (lyrics.isEmpty) {
-      return Center(
-        key: const ValueKey('no_lyrics'),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.lyrics_outlined,
-              size: 56,
-              color: Colors.white.withValues(alpha: 0.3),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Bài hát này chưa có lời đồng bộ (.lrc)',
-              style: TextStyle(color: Colors.white60),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return GlassContainer(
-      key: const ValueKey('lyrics'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: ListView.builder(
-        controller: _lyricsScrollController,
-        itemCount: lyrics.length,
-        itemBuilder: (context, index) {
-          final line = lyrics[index];
-          final isActive = index == activeIdx;
-          return InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => ref.read(audioHandlerProvider).seek(line.timestamp),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-              child: AnimatedDefaultTextStyle(
-                duration: const Duration(milliseconds: 200),
-                style: TextStyle(
-                  fontSize: isActive ? 19 : 15.5,
-                  fontWeight: isActive ? FontWeight.w800 : FontWeight.w500,
-                  color: isActive
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: 0.45),
-                  height: 1.35,
-                ),
-                child: Text(line.text),
-              ),
-            ),
-          );
-        },
-      ),
+  void _showLyricsSheet(BuildContext context, {bool tracklist = false}) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppTheme.surface,
+      builder: (_) => PlayerLyricsSheet(startWithTracklist: tracklist),
     );
   }
 
-  void _showSpeedDialog(BuildContext context, double currentSpeed) {
+  void _showSpeedDialog(
+    BuildContext context,
+    WidgetRef ref,
+    double currentSpeed,
+  ) {
     const speeds = [0.75, 1.0, 1.25, 1.5];
     showModalBottomSheet<void>(
       context: context,
@@ -548,7 +445,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     );
   }
 
-  void _showSleepTimerSheet(BuildContext context, SleepTimerState state) {
+  void _showSleepTimerSheet(
+    BuildContext context,
+    WidgetRef ref,
+    SleepTimerState state,
+  ) {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppTheme.surface,
@@ -689,7 +590,9 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                           ),
                         ),
                         subtitle: Text(
-                          item.artist,
+                          item.duration > Duration.zero
+                              ? '${item.artist} • ${formatDuration(item.duration)}'
+                              : item.artist,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

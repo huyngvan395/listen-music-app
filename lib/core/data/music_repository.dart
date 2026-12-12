@@ -60,7 +60,7 @@ class MusicRepository {
     : _prefs = prefs {
     final soundCloud = SoundCloudService(dio, prefs);
     final audius = AudiusService(dio);
-    _remote = RemoteMusicService(dio, soundCloud: soundCloud, audius: audius);
+    _remote = RemoteMusicService(soundCloud: soundCloud, audius: audius);
     _fullAudioResolver = FullAudioResolver(soundCloud, audius);
   }
 
@@ -156,13 +156,6 @@ class MusicRepository {
     final matched = all.where((t) => t.moods.contains(mood)).toList();
     if (matched.isNotEmpty) return matched;
     return all.take(10).toList();
-  }
-
-  Future<String?> fetchLyricsForTrack(Track track) async {
-    if (track.lrcLyrics != null && track.lrcLyrics!.trim().isNotEmpty) {
-      return track.lrcLyrics;
-    }
-    return _remote.fetchSyncedLyrics(track);
   }
 
   Stream<ResolvedAudio> resolveAudio(Track track) =>

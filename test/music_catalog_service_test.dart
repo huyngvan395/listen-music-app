@@ -193,7 +193,8 @@ void main() {
               _scTrack(5, streamable: false),
               _scTrack(6, snipped: true),
               _scTrack(7)
-                ..['artwork_url'] = 'https://i1.sndcdn.com/cover-large.jpg',
+                ..['artwork_url'] = 'https://i1.sndcdn.com/cover-large.jpg'
+                ..['description'] = '[04:15] Đường Về',
             ],
             'next_href': 'https://$_soundCloudHost/search/tracks?offset=80',
           });
@@ -210,6 +211,7 @@ void main() {
         ]);
         expect(page.tracks.first.coverUrl, endsWith('a-t500x500.jpg'));
         expect(page.tracks.last.coverUrl, endsWith('cover-t500x500.jpg'));
+        expect(page.tracks.last.description, '[04:15] Đường Về');
         expect(
           page.tracks.first.transcodingUrl,
           _transcoding(1, 'progressive'),
@@ -305,7 +307,6 @@ void main() {
         });
       });
       final remote = RemoteMusicService(
-        dio,
         soundCloud: SoundCloudService(dio, prefs),
         audius: AudiusService(dio),
       );
@@ -379,7 +380,12 @@ void main() {
           final query = uri.queryParameters['q']!;
           queries.add(query);
           return _json({
-            'collection': [_scTrack(queries.length, title: query)],
+            'collection': [
+              if (query == 'K-Pop')
+                _scTrack(99, title: 'K-Pop Mix', duration: 4200000)
+                  ..['playback_count'] = 1000,
+              _scTrack(queries.length, title: query),
+            ],
           });
         }
         if (uri.host == 'api.audius.co') {
@@ -399,7 +405,6 @@ void main() {
         });
       });
       final remote = RemoteMusicService(
-        dio,
         soundCloud: SoundCloudService(dio, prefs),
         audius: AudiusService(dio),
       );
@@ -416,8 +421,10 @@ void main() {
         'SoundCloud',
         'Audius',
       });
-      expect(korean.single.genre, MusicGenre.kPop);
-      expect(korean.single.countryCode, 'KR');
+      expect(korean.first.genre, MusicGenre.kPop);
+      expect(korean.first.countryCode, 'KR');
+      expect(korean.first.title, 'K-Pop');
+      expect(korean.last.title, 'K-Pop Mix');
       expect(global.map((track) => track.source).toSet(), {
         'SoundCloud',
         'Audius',

@@ -7,6 +7,7 @@ import '../../../core/audio/ambient_mixer_service.dart';
 import '../../../core/audio/player_providers.dart';
 import '../../../core/models/ambient_sound.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/duration_formatter.dart';
 import '../../../core/widgets/glass_container.dart';
 import '../../../core/widgets/track_tile.dart';
 
@@ -82,12 +83,6 @@ class _LofiStudioScreenState extends ConsumerState<LofiStudioScreen> {
     });
   }
 
-  String _formatClock(int totalSec) {
-    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
-    final s = (totalSec % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
   IconData _ambientIcon(String iconName) {
     return switch (iconName) {
       'rain' => Icons.water_drop_outlined,
@@ -143,7 +138,7 @@ class _LofiStudioScreenState extends ConsumerState<LofiStudioScreen> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  _formatClock(_remainingSeconds),
+                  formatDuration(Duration(seconds: _remainingSeconds)),
                   style: const TextStyle(
                     fontSize: 48,
                     fontWeight: FontWeight.w800,
@@ -189,7 +184,10 @@ class _LofiStudioScreenState extends ConsumerState<LofiStudioScreen> {
             (AmbientSound sound) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: GlassContainer(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: sound.isPlaying

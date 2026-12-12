@@ -211,6 +211,7 @@ class SoundCloudService {
       transcodingUrl: progressive,
       hlsTranscodingUrl: hls,
       duration: Duration(milliseconds: duration),
+      description: item['description'] as String?,
       genre: genre,
       moods: genre.moods,
       playCount: (item['playback_count'] as num?)?.toInt() ?? 0,

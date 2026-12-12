@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../data/lyrics_service.dart';
 import '../data/music_repository.dart';
 import '../models/playlist.dart';
 import '../models/resolved_audio.dart';
 import '../models/track.dart';
+import '../utils/mix_chapter_parser.dart';
 import 'app_audio_handler.dart';
 
 final audioHandlerProvider = Provider<AppAudioHandler>((ref) {
@@ -82,11 +84,30 @@ final countryChartProvider = FutureProvider.family<List<Track>, String>((
   return ref.watch(musicRepositoryProvider).getCountryChart(countryCode);
 });
 
-/// Tự động tải lời bài hát đồng bộ (.lrc) cho bài hát đang phát
-final currentTrackLyricsProvider =
-    FutureProvider.family<String?, (Track, String)>((ref, key) async {
-      return ref.watch(musicRepositoryProvider).fetchLyricsForTrack(key.$1);
-    });
+final currentTrackChaptersProvider = Provider.autoDispose<List<MixChapter>>((
+  ref,
+) {
+  final input = ref.watch(
+    currentTrackProvider.select((value) {
+      final track = value.valueOrNull;
+      return track != null && track.isLongMix
+          ? (track.description, track.duration)
+          : null;
+    }),
+  );
+  return input == null
+      ? const []
+      : MixChapterParser.parse(input.$1, duration: input.$2);
+});
+
+final lyricsServiceProvider = Provider<LyricsService>((ref) {
+  return LyricsService(ref.watch(dioProvider));
+});
+
+final lyricsProvider = FutureProvider.autoDispose
+    .family<SongLyrics?, LyricsRequest>(
+      (ref, request) => ref.watch(lyricsServiceProvider).load(request),
+    );
 
 /// Quản lý bài hát yêu thích
 class FavoritesNotifier extends Notifier<Set<String>> {

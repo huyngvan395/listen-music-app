@@ -59,15 +59,10 @@ class RemoteMusicService {
     r'\b(lo fi|lofi|ambient|indie|edm|remix|study beats|night rain|coding flow)\b',
   );
 
-  final Dio _dio;
   final SoundCloudService soundCloud;
   final AudiusService audius;
 
-  RemoteMusicService(
-    this._dio, {
-    required this.soundCloud,
-    required this.audius,
-  });
+  RemoteMusicService({required this.soundCloud, required this.audius});
 
   static String preferredSource(String query) =>
       _audiusTopics.hasMatch(VietnameseNormalizer.normalize(query))
@@ -117,11 +112,16 @@ class RemoteMusicService {
     final primary = lists.first;
     final trending = lists.length > 1 ? lists.last : const <Track>[];
     final soundCloudSlots = trending.isEmpty ? limit : limit - limit ~/ 3;
-    final ranked = _unique([
+    final candidates = _unique([
       ...primary.take(soundCloudSlots),
       ...trending,
       ...primary.skip(soundCloudSlots),
-    ]).take(limit).toList();
+    ]);
+    const singleTrackLimit = Duration(minutes: 10);
+    final ranked = [
+      ...candidates.where((track) => track.duration <= singleTrackLimit),
+      ...candidates.where((track) => track.duration > singleTrackLimit),
+    ].take(limit).toList();
     return [
       for (var i = 0; i < ranked.length; i++)
         ranked[i].copyWith(
@@ -205,24 +205,6 @@ class RemoteMusicService {
             ));
     } catch (_) {
       if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
-      return null;
-    }
-  }
-
-  Future<String?> fetchSyncedLyrics(Track track) async {
-    try {
-      final response = await _dio.get<dynamic>(
-        'https://lrclib.net/api/get',
-        queryParameters: {
-          'track_name': track.title,
-          'artist_name': track.artist,
-          if (track.duration > Duration.zero)
-            'duration': track.duration.inSeconds,
-        },
-      );
-      final map = response.data;
-      return map is Map ? map['syncedLyrics'] as String? : null;
-    } catch (_) {
       return null;
     }
   }

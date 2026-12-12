@@ -82,6 +82,7 @@ class FullAudioResolver {
             transcodingUrl: found.transcodingUrl,
             hlsTranscodingUrl: found.hlsTranscodingUrl,
             duration: found.duration,
+            description: found.description,
             coverUrl: found.coverUrl.isEmpty ? track.coverUrl : found.coverUrl,
           );
   }

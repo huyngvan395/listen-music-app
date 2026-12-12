@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart' show ProcessingState;
 import '../../../core/audio/app_audio_handler.dart';
 import '../../../core/audio/player_providers.dart';
 import '../../../core/theme/dynamic_palette_provider.dart';
+import '../../../core/utils/duration_formatter.dart';
 import '../../../core/widgets/glass_container.dart';
 import 'full_player_screen.dart';
 
@@ -31,10 +32,11 @@ class MiniPlayerWidget extends ConsumerWidget {
         ref.watch(dynamicPaletteProvider).valueOrNull ??
         DynamicPaletteColors.fallback;
 
-    final progress =
-        ((load == TrackLoadState.ready || switching) &&
-            posData != null &&
-            posData.duration.inMilliseconds > 0)
+    final hasProgress =
+        (load == TrackLoadState.ready || switching) &&
+        posData != null &&
+        posData.duration > Duration.zero;
+    final progress = hasProgress
         ? (posData.position.inMilliseconds / posData.duration.inMilliseconds)
               .clamp(0.0, 1.0)
         : 0.0;
@@ -139,6 +141,17 @@ class MiniPlayerWidget extends ConsumerWidget {
                       onPressed: () =>
                           ref.read(audioHandlerProvider).skipToNext(),
                     ),
+                    IconButton(
+                      tooltip: 'Đóng trình phát',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 40,
+                        minHeight: 44,
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 22),
+                      onPressed: () =>
+                          ref.read(audioHandlerProvider).dismissPlayer(),
+                    ),
                   ],
                 ),
               ),
@@ -148,6 +161,9 @@ class MiniPlayerWidget extends ConsumerWidget {
                 ),
                 child: LinearProgressIndicator(
                   value: showPreparing ? null : progress,
+                  semanticsValue: hasProgress
+                      ? '${formatDuration(posData.position)} / ${formatDuration(posData.duration)}'
+                      : null,
                   minHeight: 2.5,
                   backgroundColor: Colors.white.withValues(alpha: 0.12),
                   valueColor: AlwaysStoppedAnimation<Color>(palette.primary),

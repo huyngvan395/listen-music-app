@@ -53,6 +53,10 @@ enum MoodType {
 
 @immutable
 class Track {
+  static final _mixKeywords = RegExp(
+    r'\b(mix|non ?stop|mash ?up|lien khuc|tuyen tap|full [12] ?h)\b',
+  );
+
   final String id;
   final String title;
   final String artist;
@@ -65,6 +69,7 @@ class Track {
   final MusicGenre genre;
   final List<MoodType> moods;
   final String? lrcLyrics;
+  final String? description;
   final int playCount;
   final bool isTrendingVn;
   final bool isTrendingGlobal;
@@ -82,6 +87,10 @@ class Track {
       (transcodingUrl != null || hlsTranscodingUrl != null);
 
   bool get hasStreamIdentity => hasSoundCloudStream || audiusStream != null;
+
+  bool get isLongMix =>
+      duration >= const Duration(minutes: 12) ||
+      _mixKeywords.hasMatch(VietnameseNormalizer.normalize(title));
 
   (String, String) get recordingKey => (
     VietnameseNormalizer.normalize(title),
@@ -110,6 +119,7 @@ class Track {
     required this.genre,
     this.moods = const [],
     this.lrcLyrics,
+    this.description,
     this.playCount = 0,
     this.isTrendingVn = false,
     this.isTrendingGlobal = false,
@@ -132,6 +142,7 @@ class Track {
     MusicGenre? genre,
     List<MoodType>? moods,
     String? lrcLyrics,
+    String? description,
     int? playCount,
     bool? isTrendingVn,
     bool? isTrendingGlobal,
@@ -153,6 +164,7 @@ class Track {
       genre: genre ?? this.genre,
       moods: moods ?? this.moods,
       lrcLyrics: lrcLyrics ?? this.lrcLyrics,
+      description: description ?? this.description,
       playCount: playCount ?? this.playCount,
       isTrendingVn: isTrendingVn ?? this.isTrendingVn,
       isTrendingGlobal: isTrendingGlobal ?? this.isTrendingGlobal,
@@ -177,6 +189,7 @@ class Track {
       'genre': genre.name,
       'moods': moods.map((m) => m.name).toList(),
       'lrcLyrics': lrcLyrics,
+      'description': description,
       'playCount': playCount,
       'isTrendingVn': isTrendingVn,
       'isTrendingGlobal': isTrendingGlobal,
@@ -222,6 +235,7 @@ class Track {
           )
           .toList(),
       lrcLyrics: json['lrcLyrics'] as String?,
+      description: json['description'] as String?,
       playCount: json['playCount'] as int? ?? 0,
       isTrendingVn: json['isTrendingVn'] as bool? ?? false,
       isTrendingGlobal: json['isTrendingGlobal'] as bool? ?? false,

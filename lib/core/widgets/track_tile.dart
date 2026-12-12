@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../audio/player_providers.dart';
 import '../models/track.dart';
 import '../theme/app_theme.dart';
+import '../utils/duration_formatter.dart';
 
 class TrackTile extends ConsumerWidget {
   final Track track;
@@ -30,8 +31,7 @@ class TrackTile extends ConsumerWidget {
     );
     final duration = track.duration;
     final subtitle = [
-      if (duration > Duration.zero)
-        '${duration.inMinutes.toString().padLeft(2, '0')}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}',
+      if (duration > Duration.zero) formatDuration(duration),
       track.artist,
       track.genre.label,
     ].join(' • ');

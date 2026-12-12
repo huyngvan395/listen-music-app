@@ -2,7 +2,9 @@ import '../models/lyric_line.dart';
 
 /// Bộ phân tích lời bài hát chuẩn `.lrc` (hỗ trợ nhiều mốc thời gian trên một dòng).
 class LrcParser {
-  static final RegExp _timeTagRegex = RegExp(r'\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]');
+  static final RegExp _timeTagRegex = RegExp(
+    r'\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]',
+  );
 
   static List<LyricLine> parse(String? lrcContent) {
     if (lrcContent == null || lrcContent.trim().isEmpty) {
@@ -49,8 +51,7 @@ class LrcParser {
 
   /// Tìm chỉ số dòng lời bài hát đang khớp với [position] hiện tại.
   static int activeIndexAt(List<LyricLine> lines, Duration position) {
-    if (lines.isEmpty) return -1;
-    int active = 0;
+    int active = -1;
     for (int i = 0; i < lines.length; i++) {
       if (lines[i].timestamp <= position) {
         active = i;
