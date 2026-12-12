@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:listen_music_app/core/models/track.dart';
 import 'package:listen_music_app/core/utils/duration_formatter.dart';
 import 'package:listen_music_app/core/utils/mix_chapter_parser.dart';
+import 'package:listen_music_app/core/utils/track_metadata_cleaner.dart';
 
 void main() {
   test('formats durations in MM:SS or H:MM:SS', () {
@@ -75,6 +76,64 @@ Tracklist
     );
   });
 
+  test(
+    'reads arrows, hour separators and trailing parentheses in descriptions',
+    () {
+      final chapters = MixChapterParser.parse(
+        '1. 00:00 Mở đầu\n04:15 -> Bài hai\nBài ba (09:30)\n1:06:41: Bài bốn',
+        duration: const Duration(hours: 2),
+      );
+      expect(chapters.map((chapter) => chapter.title), [
+        'Mở đầu',
+        'Bài hai',
+        'Bài ba',
+        'Bài bốn',
+      ]);
+      expect(chapters.map((chapter) => formatDuration(chapter.startTime)), [
+        '00:00',
+        '04:15',
+        '09:30',
+        '1:06:41',
+      ]);
+    },
+  );
+
+  test('finds the most complete tracklist in public comments', () {
+    final chapters = MixChapterParser.fromComments([
+      'Hay quá 01:12',
+      '[00:00] Bài đầu\n[05:00] Bài hai',
+      'Tracklist: 00:00 Bài đầu 03:45 Bài hai [06:10] Bài cuối',
+    ], duration: const Duration(minutes: 15));
+    expect(chapters.map((chapter) => chapter.title), [
+      'Bài đầu',
+      'Bài hai',
+      'Bài cuối',
+    ]);
+    expect(chapters.last.startTime, const Duration(minutes: 6, seconds: 10));
+    expect(chapters.every((chapter) => !chapter.isEstimated), isTrue);
+  });
+
+  test('divides a mashup title into evenly spaced, estimated chapters', () {
+    final chapters = MixChapterParser.estimateFromTitle(
+      'Mashup Lỡ Duyên x Nàng Thơ x Có Chắc Yêu Là Đây',
+      duration: const Duration(minutes: 9),
+    );
+    expect(chapters.map((chapter) => chapter.title), [
+      'Lỡ Duyên',
+      'Nàng Thơ',
+      'Có Chắc Yêu Là Đây',
+    ]);
+    expect(chapters.map((chapter) => chapter.startTime.inMinutes), [0, 3, 6]);
+    expect(chapters.every((chapter) => chapter.isEstimated), isTrue);
+    expect(
+      MixChapterParser.estimateFromTitle(
+        'Nonstop Mix',
+        duration: const Duration(hours: 1),
+      ),
+      isEmpty,
+    );
+  });
+
   test('recognizes mix titles and keeps descriptions in saved tracks', () {
     const track = Track(
       id: 'track',
@@ -86,9 +145,9 @@ Tracklist
       duration: Duration(minutes: 4),
       genre: MusicGenre.vPop,
     );
-    expect(track.isLongMix, isFalse);
+    expect(isMashupOrMixTrack(track), isFalse);
     expect(
-      track.copyWith(duration: const Duration(minutes: 12)).isLongMix,
+      isMashupOrMixTrack(track.copyWith(duration: const Duration(minutes: 10))),
       isTrue,
     );
     for (final title in [
@@ -99,9 +158,26 @@ Tracklist
       'Tuyển tập',
       'Full 1h',
       'Full 2h',
+      'Megamix',
+      'Playlist',
+      'List nhạc chill',
+      'Nhạc tập',
+      'Top Indie',
+      '30 phút',
+      '60 phút',
     ]) {
-      expect(track.copyWith(title: title).isLongMix, isTrue, reason: title);
+      expect(
+        isMashupOrMixTrack(track.copyWith(title: title)),
+        isTrue,
+        reason: title,
+      );
     }
+    expect(
+      isMashupOrMixTrack(
+        track.copyWith(description: '00:00 Mở đầu\n02:10 Bài hai'),
+      ),
+      isTrue,
+    );
     final stored = track.copyWith(description: '[00:00] Mở đầu').toJson();
     expect(Track.fromJson(stored).description, '[00:00] Mở đầu');
     expect(Track.fromJson(stored..remove('description')).description, isNull);

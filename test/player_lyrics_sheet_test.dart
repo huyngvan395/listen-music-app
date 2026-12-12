@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:listen_music_app/core/audio/app_audio_handler.dart';
 import 'package:listen_music_app/core/audio/player_providers.dart';
 import 'package:listen_music_app/core/data/lyrics_service.dart';
-import 'package:listen_music_app/core/models/lyric_line.dart';
 import 'package:listen_music_app/core/models/track.dart';
 import 'package:listen_music_app/features/player/presentation/player_lyrics_sheet.dart';
 
@@ -38,69 +37,57 @@ PositionData _at(Duration position) => PositionData(
 );
 
 void main() {
-  testWidgets('tracklist and lyric lines seek on the mix timeline', (
-    tester,
-  ) async {
-    final handler = (await tester.runAsync(() async => _SeekHandler()))!;
-    final positions = StreamController<PositionData>();
-    addTearDown(handler.disposeHandler);
-    addTearDown(() => unawaited(positions.close()));
-    final requested = <String>{};
-    const firstStart = Duration(seconds: 15);
-    const secondStart = Duration(hours: 1, minutes: 6, seconds: 41);
+  testWidgets(
+    'mix shows the current chapter and seeks without requesting lyrics',
+    (tester) async {
+      final handler = (await tester.runAsync(() async => _SeekHandler()))!;
+      final positions = StreamController<PositionData>();
+      addTearDown(handler.disposeHandler);
+      addTearDown(() => unawaited(positions.close()));
+      final requested = <String>{};
+      const firstStart = Duration(seconds: 15);
+      const secondStart = Duration(hours: 1, minutes: 6, seconds: 41);
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          audioHandlerProvider.overrideWithValue(handler),
-          currentTrackProvider.overrideWith(
-            (ref) => Stream.value(
-              _mix.copyWith(description: '[00:15] Bài một\n1:06:41 Bài hai'),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            audioHandlerProvider.overrideWithValue(handler),
+            currentTrackProvider.overrideWith(
+              (ref) => Stream.value(
+                _mix.copyWith(description: '[00:15] Bài một\n1:06:41 Bài hai'),
+              ),
             ),
-          ),
-          trackLoadProvider.overrideWith(
-            (ref) => Stream.value(TrackLoadState.ready),
-          ),
-          positionDataProvider.overrideWith((ref) => positions.stream),
-          lyricsProvider.overrideWith((ref, request) {
-            requested.add(request.title);
-            return SongLyrics(
-              synced: [
-                LyricLine(
-                  timestamp: const Duration(seconds: 7),
-                  text: 'Lời ${request.title}',
-                ),
-              ],
-            );
-          }),
-        ],
-        child: const MaterialApp(home: Scaffold(body: PlayerLyricsSheet())),
-      ),
-    );
-    positions.add(_at(firstStart + const Duration(seconds: 8)));
-    await tester.pumpAndSettle();
+            trackLoadProvider.overrideWith(
+              (ref) => Stream.value(TrackLoadState.ready),
+            ),
+            positionDataProvider.overrideWith((ref) => positions.stream),
+            lyricsProvider.overrideWith((ref, request) {
+              requested.add(request.title);
+              return null;
+            }),
+          ],
+          child: const MaterialApp(home: Scaffold(body: PlayerLyricsSheet())),
+        ),
+      );
+      positions.add(_at(firstStart + const Duration(seconds: 8)));
+      await tester.pumpAndSettle();
 
-    expect(requested, {'Bài một'});
-    await tester.tap(find.text('Lời Bài một'));
-    expect(handler.seeks.last, const Duration(seconds: 22));
+      expect(requested, isEmpty);
+      expect(find.text('Lời bài hát'), findsNothing);
+      expect(find.text('Khúc 1/2'), findsOneWidget);
+      expect(find.text('1:06:41'), findsOneWidget);
+      final trackRow = find.widgetWithText(ListTile, 'Bài hai');
+      await tester.tap(trackRow);
+      expect(handler.seeks.last, secondStart);
+      positions.add(_at(secondStart));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(trackRow).selected, isTrue);
 
-    await tester.tap(find.text('Tracklist'));
-    await tester.pumpAndSettle();
-    expect(find.text('1:06:41'), findsOneWidget);
-    final trackRow = find.widgetWithText(ListTile, 'Bài hai');
-    await tester.tap(trackRow);
-    expect(handler.seeks.last, secondStart);
-    positions.add(_at(secondStart));
-    await tester.pumpAndSettle();
-    expect(tester.widget<ListTile>(trackRow).selected, isTrue);
-
-    await tester.tap(find.text('Lời bài hát'));
-    await tester.pumpAndSettle();
-    expect(requested, {'Bài một', 'Bài hai'});
-    await tester.tap(find.text('Lời Bài hai'));
-    expect(handler.seeks.last, secondStart + const Duration(seconds: 7));
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      expect(find.text('Khúc 2/2'), findsOneWidget);
+      expect(requested, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'a mix without chapters shows its description without requesting lyrics',
@@ -125,11 +112,50 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('Bản Mix / Nonstop không có lời đồng bộ'),
+        find.text(
+          'Bản Mix / Mashup này chưa có danh sách mốc bài hát từ tác giả',
+        ),
         findsOneWidget,
       );
       expect(find.text('Mô tả bản mix'), findsOneWidget);
       expect(find.text('Tracklist'), findsNothing);
     },
   );
+
+  testWidgets('a single track supports editing the title and searching again', (
+    tester,
+  ) async {
+    final requests = <String>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentTrackProvider.overrideWith(
+            (ref) => Stream.value(
+              _mix.copyWith(
+                title: 'Tên SoundCloud',
+                duration: const Duration(minutes: 4),
+              ),
+            ),
+          ),
+          trackLoadProvider.overrideWith(
+            (ref) => Stream.value(TrackLoadState.idle),
+          ),
+          lyricsProvider.overrideWith((ref, request) {
+            requests.add(request.title);
+            return request.title == 'Tên đã sửa'
+                ? const SongLyrics(plain: 'Lời đã tìm thấy')
+                : null;
+          }),
+        ],
+        child: const MaterialApp(home: Scaffold(body: PlayerLyricsSheet())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sửa tên bài để tìm lời'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Tên đã sửa');
+    await tester.tap(find.text('Tìm lại lời'));
+    await tester.pumpAndSettle();
+    expect(requests, ['Tên SoundCloud', 'Tên đã sửa']);
+    expect(find.text('Lời đã tìm thấy'), findsOneWidget);
+  });
 }

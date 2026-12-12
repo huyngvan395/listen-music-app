@@ -8,6 +8,7 @@ import '../../features/library/presentation/library_screen.dart';
 import '../../features/lofi_studio/presentation/lofi_studio_screen.dart';
 import '../../features/player/presentation/full_player_screen.dart';
 import '../../features/player/presentation/mini_player_widget.dart';
+import '../../features/player/presentation/mix_tracklist_panel.dart';
 import '../../features/player/presentation/player_lyrics_sheet.dart';
 import '../../features/search/presentation/search_screen.dart';
 import '../audio/player_providers.dart';
@@ -94,9 +95,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/lyrics',
-        builder: (context, state) => _LyricsPage(
-          startWithTracklist: state.uri.queryParameters['tab'] == 'tracklist',
-        ),
+        builder: (context, state) => const _LyricsPage(),
       ),
     ],
   );
@@ -212,28 +211,25 @@ class _AppShellScaffold extends StatelessWidget {
 }
 
 class _LyricsPage extends ConsumerWidget {
-  final bool startWithTracklist;
-
-  const _LyricsPage({required this.startWithTracklist});
+  const _LyricsPage();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hasTrack = ref.watch(currentTrackProvider).valueOrNull != null;
+    final isMix = ref.watch(currentTrackMixProvider.select((mix) => mix.isMix));
     return Scaffold(
       appBar: AppBar(
         leading: BackButton(
           onPressed: () =>
               context.canPop() ? context.pop() : context.go('/player'),
         ),
-        title: const Text('Lời bài hát'),
+        title: Text(isMix ? mixTracklistTitle : 'Lời bài hát'),
       ),
       body: hasTrack
           ? Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
-                child: PlayerLyricsSheet(
-                  startWithTracklist: startWithTracklist,
-                ),
+                child: const PlayerLyricsSheet(showHeading: false),
               ),
             )
           : const Center(child: Text('Chưa có bài hát nào đang phát')),

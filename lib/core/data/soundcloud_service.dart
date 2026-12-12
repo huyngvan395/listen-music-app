@@ -25,6 +25,7 @@ class SoundCloudService {
   final SharedPreferences _prefs;
   String? _clientId;
   Future<String>? _discovery;
+  final _comments = <String, Future<List<String>>>{};
 
   SoundCloudService(this._dio, this._prefs) {
     final saved = _prefs.getString(_preferencesKey);
@@ -177,6 +178,43 @@ class SoundCloudService {
       throw const FormatException('Missing SoundCloud stream URL');
     }
     return url;
+  }
+
+  Future<List<String>> fetchComments(String trackId) async {
+    if (!RegExp(r'^[1-9]\d{0,19}$').hasMatch(trackId)) return const [];
+    final request = _comments.putIfAbsent(
+      trackId,
+      () => _fetchComments(trackId),
+    );
+    try {
+      return await request;
+    } catch (_) {
+      if (identical(_comments[trackId], request)) _comments.remove(trackId);
+      rethrow;
+    }
+  }
+
+  Future<List<String>> _fetchComments(String trackId) async {
+    final response = kIsWeb
+        ? await _proxy({'action': 'comments', 'track_id': trackId})
+        : await _get(
+            Uri.https(_apiHost, '/tracks/$trackId/comments'),
+            query: {
+              'limit': '50',
+              'offset': '0',
+              'threaded': '1',
+              'linked_partitioning': '1',
+            },
+          );
+    final body = response.data;
+    if (body is! Map || body['collection'] is! List) {
+      throw const FormatException('Invalid SoundCloud comments response');
+    }
+    return (body['collection'] as List)
+        .whereType<Map>()
+        .map((comment) => comment['body'])
+        .whereType<String>()
+        .toList();
   }
 
   static bool _isTranscodingUrl(Uri uri) =>

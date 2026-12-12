@@ -69,6 +69,13 @@ test('discovers and caches the public ID and forwards search and stream resoluti
       assert.equal(url.searchParams.get('offset'), '40');
       return Response.json({ collection: [{ id: 42 }], next_href: null });
     }
+    if (url.pathname === '/tracks/42/comments') {
+      assert.equal(url.searchParams.get('limit'), '50');
+      assert.equal(url.searchParams.get('threaded'), '1');
+      assert.equal(url.searchParams.get('offset'), '0');
+      assert.equal(url.searchParams.get('linked_partitioning'), '1');
+      return Response.json({ collection: [{ body: '00:00 Bài đầu', user: { id: 7 } }] });
+    }
     assert.equal(url.pathname, streamPath);
     return Response.json({ url: 'https://playback.media-streaming.soundcloud.cloud/full.m3u8' });
   });
@@ -87,6 +94,8 @@ test('discovers and caches the public ID and forwards search and stream resoluti
   assert.deepEqual(search.body, { collection: [{ id: 42 }], next_href: null });
   assert.match(resolved.body.url, /full\.m3u8$/);
   assert.equal(resolved.headers.get('Cache-Control'), 'no-store');
+  const comments = await request(handler, { action: 'comments', track_id: '42' });
+  assert.deepEqual(comments.body, { collection: [{ body: '00:00 Bài đầu' }] });
 });
 
 test('refreshes a rejected ID once and returns persistent upstream denial', async t => {

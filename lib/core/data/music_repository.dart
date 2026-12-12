@@ -43,6 +43,9 @@ class MusicRepository {
   late final RemoteMusicService _remote;
   final SharedPreferences _prefs;
 
+  Future<List<String>> fetchSoundCloudComments(String trackId) =>
+      _remote.soundCloud.fetchComments(trackId);
+
   static const _favKey = 'soundwave_favorites_v1';
   static const _playlistsKey = 'soundwave_user_playlists_v1';
   static const _historyKey = 'soundwave_search_history_v1';

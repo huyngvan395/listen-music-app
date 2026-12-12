@@ -13,6 +13,7 @@ import '../../../core/theme/dynamic_palette_provider.dart';
 import '../../../core/utils/duration_formatter.dart';
 import '../../../core/utils/mix_chapter_parser.dart';
 import '../../../core/widgets/glass_container.dart';
+import 'mix_tracklist_panel.dart';
 import 'player_lyrics_sheet.dart';
 
 class FullPlayerScreen extends ConsumerWidget {
@@ -57,8 +58,9 @@ class FullPlayerScreen extends ConsumerWidget {
     final sleepTimer =
         ref.watch(sleepTimerProvider).valueOrNull ?? const SleepTimerState();
     final isFavorite = ref.watch(favoritesProvider).contains(track.id);
-    final chapters = ref.watch(currentTrackChaptersProvider);
-    final chapter = currentChapterAt(chapters, posData.position);
+    final mix = ref.watch(currentTrackMixProvider);
+    final chapterIndex = currentChapterIndexAt(mix.chapters, posData.position);
+    final chapter = chapterIndex < 0 ? null : mix.chapters[chapterIndex];
     final durationMs = posData.duration.isNegative
         ? 0
         : posData.duration.inMilliseconds;
@@ -108,8 +110,10 @@ class FullPlayerScreen extends ConsumerWidget {
           ),
           actions: [
             IconButton(
-              icon: const Icon(Icons.lyrics_rounded),
-              tooltip: 'Xem lời bài hát',
+              icon: Icon(
+                mix.isMix ? Icons.queue_music_rounded : Icons.lyrics_rounded,
+              ),
+              tooltip: mix.isMix ? mixTracklistTitle : 'Xem lời bài hát',
               onPressed: () => _showLyricsSheet(context),
             ),
           ],
@@ -153,15 +157,22 @@ class FullPlayerScreen extends ConsumerWidget {
                             Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: InkWell(
-                                onTap: () =>
-                                    _showLyricsSheet(context, tracklist: true),
-                                child: Text(
-                                  'Đang phát: ${chapter.title}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: palette.primary,
+                                onTap: () => _showLyricsSheet(context),
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  child: Text(
+                                    'Đang phát khúc ${chapterIndex + 1}/${mix.chapters.length} • ${chapter.title}',
+                                    key: ValueKey((
+                                      track.id,
+                                      chapter.startTime,
+                                    )),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: palette.primary,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -405,9 +416,9 @@ class FullPlayerScreen extends ConsumerWidget {
     );
   }
 
-  void _showLyricsSheet(BuildContext context, {bool tracklist = false}) {
+  void _showLyricsSheet(BuildContext context) {
     if (kIsWeb) {
-      context.push(tracklist ? '/lyrics?tab=tracklist' : '/lyrics');
+      context.push('/lyrics');
       return;
     }
     showModalBottomSheet<void>(
@@ -415,7 +426,12 @@ class FullPlayerScreen extends ConsumerWidget {
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: AppTheme.surface,
-      builder: (_) => PlayerLyricsSheet(startWithTracklist: tracklist),
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: const PlayerLyricsSheet(),
+      ),
     );
   }
 

@@ -1,21 +1,20 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:listen_music_app/core/data/lyrics_service.dart';
-import 'package:listen_music_app/core/utils/lrc_parser.dart';
 
 const LyricsRequest _song = (
-  title: 'Đường Về (Official MV) [Lyrics] | Upload',
-  artist: 'An feat. Bình',
+  title: '🎧 Đường Về (Official MV) [Lyrics] | TikTok 2025',
+  artist: 'Kênh Reup',
   duration: Duration(seconds: 225),
   embeddedLrc: null,
 );
 
-Dio _mockDio((int, Object) Function(RequestOptions) reply) {
+Dio _mockDio((int, Object) Function(Uri) reply) {
   final dio = Dio();
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (request, handler) {
-        final (status, data) = reply(request);
+        final (status, data) = reply(request.uri);
         final response = Response<dynamic>(
           requestOptions: request,
           statusCode: status,
@@ -40,152 +39,192 @@ Dio _mockDio((int, Object) Function(RequestOptions) reply) {
 }
 
 void main() {
-  test('cleans release annotations while keeping meaningful parentheses', () {
-    for (final title in [
-      'Đường Về (Official MV) [Lyrics] | An',
-      'Đường Về (Audio) (feat. Bình)',
-      'Đường Về feat. Bình',
-      'Đường Về ft. Bình',
-      'Đường Về [Lofi ver]',
-      'Đường Về Remix',
-      'Đường Về - DJ An Remix',
-    ]) {
-      expect(LyricsService.cleanTitle(title), 'Đường Về');
-    }
-    expect(LyricsService.cleanTitle('Đường Về (Phần 2)'), 'Đường Về (Phần 2)');
-  });
-
   test(
-    'parses LRC fractions and reuses the in-flight and completed lookup',
+    'LRCLIB exact uses the extracted credit and caches a concurrent lookup',
     () async {
       var calls = 0;
       final service = LyricsService(
-        _mockDio((request) {
+        _mockDio((uri) {
           calls++;
-          expect(request.path, 'https://lrclib.net/api/get');
-          expect(request.queryParameters, {
-            'track_name': 'Đường Về',
-            'artist_name': 'An',
-            'duration': 225,
+          expect(uri.path, '/api/get');
+          expect(uri.queryParameters, {
+            'track_name': 'Thiên Thần',
+            'artist_name': 'Hà Nhi x Khắc Việt',
+            'duration': '225',
           });
           return (
             200,
-            {'syncedLyrics': '[01:23.45] Lời thử\n[01:35.004] Dòng tiếp theo'},
+            {'syncedLyrics': '[01:23.45] Dòng đầu\n[01:35.004] Dòng sau'},
           );
         }),
       );
-
+      const request = (
+        title: 'Thiên Thần - Hà Nhi x Khắc Việt (Audio)',
+        artist: 'Kênh Reup',
+        duration: Duration(seconds: 225),
+        embeddedLrc: null,
+      );
       final results = await Future.wait([
-        service.load(_song),
-        service.load(_song),
+        service.load(request),
+        service.load(request),
       ]);
       expect(
-        results.first!.synced.first.timestamp,
-        const Duration(milliseconds: 83450),
+        results.first!.synced.map((line) => line.timestamp.inMilliseconds),
+        [83450, 95004],
       );
-      expect(
-        results.first!.synced.last.timestamp,
-        const Duration(milliseconds: 95004),
-      );
-      expect(LrcParser.activeIndexAt(results.first!.synced, Duration.zero), -1);
-      expect(results.first!.synced.first.text, 'Lời thử');
-      expect(await service.load(_song), same(results.first));
+      expect(await service.load(request), same(results.first));
       expect(calls, 1);
     },
   );
 
   test(
-    'falls back on 404 and prefers the matching artist and duration',
+    'retries LRCLIB without the uploader and ranks matching unaccented titles',
     () async {
-      final paths = <String>[];
+      final queries = <String>[];
       final service = LyricsService(
-        _mockDio((request) {
-          paths.add(request.uri.path);
-          if (request.uri.path == '/api/get') return (404, {});
-          expect(request.queryParameters['q'], 'Đường Về An');
+        _mockDio((uri) {
+          if (uri.path == '/api/get') return (404, {});
+          expect(uri.path, '/api/search');
+          final query = uri.queryParameters['q']!;
+          queries.add(query);
+          if (query.contains('Reup')) return (200, []);
           return (
             200,
             [
               {
                 'trackName': 'Đường Về Nhà',
-                'artistName': 'An',
-                'duration': 225,
-                'syncedLyrics': '[00:10.00] Sai bài',
-              },
-              {
-                'trackName': 'Đường Về',
                 'artistName': 'Khác',
-                'duration': 280,
-                'syncedLyrics': '[00:10.00] Sai bản thu',
+                'duration': 225,
+                'syncedLyrics': '[00:02] Sai bài',
+              },
+              {
+                'trackName': 'Duong Ve',
+                'artistName': 'An',
+                'duration': 215,
+                'plainLyrics': 'Văn bản',
+              },
+              {
+                'trackName': 'Duong Ve',
+                'artistName': 'An',
+                'duration': 270,
+                'syncedLyrics': '[00:10] Bản gần hơn',
               },
               {
                 'trackName': 'Đường Về',
                 'artistName': 'An',
-                'duration': 227,
-                'plainLyrics': 'Lời dạng văn bản',
+                'duration': 350,
+                'syncedLyrics': '[00:10] Bản xa hơn',
               },
             ],
           );
         }),
       );
       final lyrics = await service.load(_song);
-      expect(paths, ['/api/get', '/api/search']);
-      expect(lyrics!.synced, isEmpty);
-      expect(lyrics.plain, 'Lời dạng văn bản');
+      expect(queries, ['Đường Về Kênh Reup', 'Đường Về']);
+      expect(lyrics!.synced.single.text, 'Bản gần hơn');
     },
   );
 
-  test(
-    'matches a chapter label without using the mix uploader as artist',
-    () async {
-      final service = LyricsService(
-        _mockDio((request) {
-          expect(request.uri.path, '/api/search');
-          expect(request.queryParameters['q'], 'An Đường Về');
-          return (
-            200,
-            [
-              {
-                'trackName': 'Đường Về',
-                'artistName': 'Khác',
-                'syncedLyrics': '[00:10.00] Sai bài',
-              },
-              {
-                'trackName': 'Đường Về',
-                'artistName': 'An',
-                'syncedLyrics': '[00:15.00] Đúng bài',
-              },
-            ],
-          );
-        }),
-      );
-      final lyrics = await service.load((
-        title: 'An - Đường Về',
-        artist: '',
-        duration: null,
-        embeddedLrc: null,
-      ));
-      expect(lyrics!.synced.single.text, 'Đúng bài');
-      expect(lyrics.artistName, 'An');
-    },
-  );
-
-  test('evicts a cached miss so the user can retry', () async {
-    var calls = 0;
+  test('uses NetEase LRC when LRCLIB has only plain text', () async {
+    final paths = <String>[];
     final service = LyricsService(
-      _mockDio((request) {
-        calls++;
-        if (calls == 1) return (404, {});
-        if (calls == 2) return (200, []);
-        return (200, {'plainLyrics': 'Lời mới'});
+      _mockDio((uri) {
+        paths.add(uri.path);
+        switch (uri.path) {
+          case '/api/get':
+            return (200, {'plainLyrics': 'Văn bản LRCLIB'});
+          case '/api/search':
+            return (200, []);
+          case '/api/search/get/web':
+            return (200, {'code': 200});
+          case '/api/search/get':
+            expect(uri.queryParameters['s'], 'Đường Về Kênh Reup');
+            return (
+              200,
+              {
+                'result': {
+                  'songs': [
+                    {
+                      'id': 123,
+                      'name': 'Duong Ve',
+                      'duration': 190000,
+                      'artists': [
+                        {'name': 'An'},
+                      ],
+                    },
+                    {'id': 124, 'name': 'Bài khác', 'duration': 225000},
+                  ],
+                },
+              },
+            );
+          case '/api/song/lyric':
+            expect(uri.queryParameters, {
+              'id': '123',
+              'lv': '1',
+              'kv': '1',
+              'tv': '-1',
+            });
+            return (
+              200,
+              {
+                'lrc': {'lyric': '[01:23.45] Lời đồng bộ NetEase'},
+              },
+            );
+          default:
+            fail('Unexpected path ${uri.path}');
+        }
       }),
     );
+    final lyrics = await service.load(_song);
+    expect(
+      lyrics!.synced.single.timestamp,
+      const Duration(milliseconds: 83450),
+    );
+    expect(lyrics.synced.single.text, 'Lời đồng bộ NetEase');
+    expect(paths, [
+      '/api/get',
+      '/api/search',
+      '/api/search',
+      '/api/search/get/web',
+      '/api/search/get',
+      '/api/song/lyric',
+    ]);
+  });
 
+  test(
+    'continues after unavailable providers and uses Lyrics.ovh plain text',
+    () async {
+      final hosts = <String>{};
+      final service = LyricsService(
+        _mockDio((uri) {
+          hosts.add(uri.host);
+          if (uri.host != 'api.lyrics.ovh') return (503, {});
+          expect(uri.pathSegments, ['v1', 'Kênh Reup', 'Đường Về']);
+          return (200, {'lyrics': 'Lời văn bản'});
+        }),
+      );
+      final lyrics = await service.load(_song);
+      expect(hosts, {'lrclib.net', 'music.163.com', 'api.lyrics.ovh'});
+      expect(lyrics!.synced, isEmpty);
+      expect(lyrics.plain, 'Lời văn bản');
+    },
+  );
+
+  test('a cached miss can be evicted to retry the same title', () async {
+    var getCalls = 0;
+    final service = LyricsService(
+      _mockDio((uri) {
+        if (uri.host == 'lrclib.net' && uri.path == '/api/get') {
+          if (++getCalls > 1) return (200, {'syncedLyrics': '[00:05] Lời mới'});
+        }
+        return (404, {});
+      }),
+    );
     expect(await service.load(_song), isNull);
     expect(await service.load(_song), isNull);
-    expect(calls, 2);
+    expect(getCalls, 1);
     service.evict(_song);
-    expect((await service.load(_song))?.plain, 'Lời mới');
-    expect(calls, 3);
+    expect((await service.load(_song))?.synced.single.text, 'Lời mới');
+    expect(getCalls, 2);
   });
 }

@@ -7,6 +7,7 @@ import '../models/playlist.dart';
 import '../models/resolved_audio.dart';
 import '../models/track.dart';
 import '../utils/mix_chapter_parser.dart';
+import '../utils/track_metadata_cleaner.dart';
 import 'app_audio_handler.dart';
 
 final audioHandlerProvider = Provider<AppAudioHandler>((ref) {
@@ -84,21 +85,67 @@ final countryChartProvider = FutureProvider.family<List<Track>, String>((
   return ref.watch(musicRepositoryProvider).getCountryChart(countryCode);
 });
 
-final currentTrackChaptersProvider = Provider.autoDispose<List<MixChapter>>((
-  ref,
-) {
-  final input = ref.watch(
-    currentTrackProvider.select((value) {
-      final track = value.valueOrNull;
-      return track != null && track.isLongMix
-          ? (track.description, track.duration)
-          : null;
-    }),
+typedef MixTrackData = ({bool isMix, bool loading, List<MixChapter> chapters});
+
+final _mixCommentsProvider = FutureProvider.autoDispose
+    .family<List<String>, String>(
+      (ref, id) =>
+          ref.watch(musicRepositoryProvider).fetchSoundCloudComments(id),
+    );
+
+final currentTrackMixProvider = Provider.autoDispose<MixTrackData>((ref) {
+  final track = ref.watch(currentTrackProvider).valueOrNull;
+  if (track == null) return (isMix: false, loading: false, chapters: const []);
+
+  final described = MixChapterParser.parse(
+    track.description,
+    duration: track.duration,
   );
-  return input == null
-      ? const []
-      : MixChapterParser.parse(input.$1, duration: input.$2);
+  if (!isMashupOrMixTrack(track, chapters: described)) {
+    return (isMix: false, loading: false, chapters: const []);
+  }
+  if (described.length >= 2) {
+    return (isMix: true, loading: false, chapters: described);
+  }
+
+  final id = _soundCloudTrackId(track);
+  if (id != null) {
+    final comments = ref.watch(_mixCommentsProvider(id));
+    if (comments.isLoading) {
+      return (isMix: true, loading: true, chapters: const []);
+    }
+    final chapters = MixChapterParser.fromComments(
+      comments.valueOrNull ?? const [],
+      duration: track.duration,
+    );
+    if (chapters.isNotEmpty) {
+      return (isMix: true, loading: false, chapters: chapters);
+    }
+  }
+  return (
+    isMix: true,
+    loading: false,
+    chapters: described.isNotEmpty
+        ? described
+        : MixChapterParser.estimateFromTitle(
+            track.title,
+            duration: track.duration,
+          ),
+  );
 });
+
+String? _soundCloudTrackId(Track track) {
+  if (track.source != 'SoundCloud') return null;
+  final fromId = RegExp(r'^soundcloud_(\d+)$').firstMatch(track.id)?[1];
+  if (fromId != null) return fromId;
+  final transcoding = track.transcodingUrl ?? track.hlsTranscodingUrl;
+  final resource = Uri.tryParse(
+    transcoding ?? '',
+  )?.pathSegments.skip(1).firstOrNull;
+  return RegExp(
+    r'^(?:soundcloud:tracks:)?(\d+)$',
+  ).firstMatch(resource ?? '')?[1];
+}
 
 final lyricsServiceProvider = Provider<LyricsService>((ref) {
   return LyricsService(ref.watch(dioProvider));

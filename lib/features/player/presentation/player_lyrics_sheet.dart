@@ -8,237 +8,199 @@ import '../../../core/models/lyric_line.dart';
 import '../../../core/models/track.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/dynamic_palette_provider.dart';
-import '../../../core/utils/duration_formatter.dart';
 import '../../../core/utils/lrc_parser.dart';
-import '../../../core/utils/mix_chapter_parser.dart';
+import '../../../core/utils/track_metadata_cleaner.dart';
+import 'mix_tracklist_panel.dart';
 import 'share_lyric_card_sheet.dart';
 
 class PlayerLyricsSheet extends ConsumerWidget {
-  final bool startWithTracklist;
+  final bool showHeading;
 
-  const PlayerLyricsSheet({super.key, this.startWithTracklist = false});
+  const PlayerLyricsSheet({super.key, this.showHeading = true});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final track = ref.watch(currentTrackProvider).valueOrNull;
     if (track == null) return const SizedBox.shrink();
 
-    final chapters = ref.watch(currentTrackChaptersProvider);
+    final mix = ref.watch(currentTrackMixProvider);
     final load = ref.watch(trackLoadProvider).valueOrNull;
     final canSeek = load == TrackLoadState.ready;
-    final currentChapter = canSeek || load == TrackLoadState.switching
-        ? ref.watch(
-            positionDataProvider.select((state) {
-              final position = state.valueOrNull?.position ?? Duration.zero;
-              return currentChapterAt(chapters, position);
-            }),
-          )
-        : currentChapterAt(chapters, Duration.zero);
-    final chapterIndex = currentChapter == null
-        ? -1
-        : chapters.indexOf(currentChapter);
-    final chapterEnd = chapterIndex >= 0 && chapterIndex + 1 < chapters.length
-        ? chapters[chapterIndex + 1].startTime
-        : track.duration;
     final seek = canSeek ? ref.read(audioHandlerProvider).seek : null;
-    final lyrics = _LyricsPanel(
-      track: track,
-      chapter: currentChapter,
-      hasChapters: chapters.isNotEmpty,
-      chapterEnd: chapterEnd,
-      seek: seek,
-    );
-
     return SafeArea(
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.74,
-        child: chapters.isEmpty
-            ? Column(
-                children: [
-                  Text(
-                    'Lời bài hát',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(child: lyrics),
-                ],
-              )
-            : DefaultTabController(
-                key: ValueKey(track.id),
-                length: 2,
-                initialIndex: startWithTracklist ? 1 : 0,
-                child: Column(
-                  children: [
-                    const TabBar(
-                      tabs: [
-                        Tab(text: 'Lời bài hát'),
-                        Tab(text: 'Tracklist'),
-                      ],
-                    ),
-                    Expanded(
-                      child: TabBarView(
-                        children: [
-                          lyrics,
-                          ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
-                            itemCount: chapters.length,
-                            itemBuilder: (context, index) {
-                              final chapter = chapters[index];
-                              return ListTile(
-                                selected: chapter == currentChapter,
-                                selectedColor: AppTheme.secondary,
-                                selectedTileColor: AppTheme.secondary
-                                    .withValues(alpha: 0.12),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                leading: Text(
-                                  formatDuration(chapter.startTime),
-                                ),
-                                title: Text(chapter.title),
-                                onTap: seek == null
-                                    ? null
-                                    : () => seek(chapter.startTime),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+        child: Column(
+          children: [
+            if (showHeading) ...[
+              Text(
+                mix.isMix ? mixTracklistTitle : 'Lời bài hát',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
+              const SizedBox(height: 12),
+            ],
+            Expanded(
+              child: mix.isMix
+                  ? MixTracklistPanel(
+                      key: ValueKey(track.id),
+                      mix: mix,
+                      duration: track.duration,
+                      description: track.description,
+                      followPosition:
+                          canSeek || load == TrackLoadState.switching,
+                      seek: seek,
+                    )
+                  : _LyricsPanel(
+                      key: ValueKey(track.id),
+                      track: track,
+                      seek: seek,
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _LyricsPanel extends ConsumerWidget {
+class _LyricsPanel extends ConsumerStatefulWidget {
   final Track track;
-  final MixChapter? chapter;
-  final bool hasChapters;
-  final Duration chapterEnd;
   final Future<void> Function(Duration)? seek;
 
-  const _LyricsPanel({
-    required this.track,
-    required this.chapter,
-    required this.hasChapters,
-    required this.chapterEnd,
-    required this.seek,
-  });
+  const _LyricsPanel({super.key, required this.track, required this.seek});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final chapter = this.chapter;
-    if (track.isLongMix && !hasChapters) {
-      final description = track.description?.trim();
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
-        children: [
-          const Text('Bản Mix / Nonstop không có lời đồng bộ'),
-          if (description != null && description.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            SelectableText(description),
-          ],
-        ],
-      );
-    }
-    if (hasChapters && chapter == null) {
-      return const Center(child: Text('Chưa tới bài đầu tiên trong Tracklist'));
-    }
+  ConsumerState<_LyricsPanel> createState() => _LyricsPanelState();
+}
 
-    final LyricsRequest request = (
-      title: chapter?.title ?? track.title,
-      artist: chapter == null ? track.artist : '',
-      duration: chapter == null ? track.duration : null,
-      embeddedLrc: chapter == null ? track.lrcLyrics : null,
-    );
-    final result = ref.watch(lyricsProvider(request));
-    void retry() {
-      ref.read(lyricsServiceProvider).evict(request);
+class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
+  late final _titleController = TextEditingController(
+    text: TrackMetadataCleaner.parseTrackMeta(
+      widget.track.title,
+      widget.track.artist,
+    ).title,
+  );
+  String? _manualTitle;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  LyricsRequest _request([String? manual]) => (
+    title: manual ?? widget.track.title,
+    artist: widget.track.artist,
+    duration: widget.track.duration,
+    embeddedLrc: manual == null ? widget.track.lrcLyrics : null,
+  );
+
+  void _retry(String value) {
+    final title = value.trim();
+    final manual = title.isNotEmpty ? title : _manualTitle;
+    final request = _request(manual);
+    ref.read(lyricsServiceProvider).evict(request);
+    if (manual == _manualTitle) {
       ref.invalidate(lyricsProvider(request));
+    } else {
+      setState(() => _manualTitle = manual);
     }
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final result = ref.watch(lyricsProvider(_request(_manualTitle)));
     return result.when(
       skipLoadingOnRefresh: false,
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, _) =>
-          _LyricsEmpty(message: 'Chưa tải được lời bài hát', onRetry: retry),
-      data: (lyrics) {
-        if (lyrics == null) {
-          return _LyricsEmpty(
-            message: 'Chưa tìm thấy lời bài hát',
-            onRetry: retry,
-          );
-        }
-        final start = chapter?.startTime ?? Duration.zero;
-        final lines = chapter == null
-            ? lyrics.synced
-            : lyrics.synced
-                  .where((line) => start + line.timestamp < chapterEnd)
-                  .toList();
-        final plain = lyrics.plain;
-        if (lines.isEmpty) {
-          return plain == null
-              ? _LyricsEmpty(
-                  message: 'Chưa tìm thấy lời cho đoạn này',
-                  onRetry: retry,
-                )
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: SelectableText(
-                    plain,
-                    style: const TextStyle(fontSize: 16, height: 1.6),
-                  ),
-                );
-        }
-        final seek = this.seek;
-        final active = seek == null
-            ? -1
-            : ref.watch(
-                positionDataProvider.select((state) {
-                  final position = state.valueOrNull?.position ?? Duration.zero;
-                  return LrcParser.activeIndexAt(lines, position - start);
-                }),
-              );
-        return Column(
-          children: [
-            ListTile(
-              contentPadding: const EdgeInsets.only(left: 24, right: 14),
-              title: Text(
-                chapter?.title ?? track.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: IconButton(
-                icon: const Icon(Icons.auto_awesome),
-                tooltip: 'Chia sẻ Lyric Card',
-                onPressed: () => _share(context, ref, lyrics, lines),
-              ),
-            ),
-            Expanded(
-              child: _TimedLyrics(
-                key: ValueKey((track.id, chapter?.startTime)),
-                lines: lines,
-                activeIndex: active,
-                onLineTap: seek == null
-                    ? null
-                    : (line) => seek(start + line.timestamp),
-              ),
-            ),
-          ],
-        );
-      },
+      error: (_, _) => _lookupForm('Chưa tải được lời bài hát'),
+      data: (lyrics) => lyrics == null
+          ? _lookupForm('Chưa tìm thấy lời bài hát')
+          : _buildLyrics(lyrics),
     );
   }
 
-  void _share(
-    BuildContext context,
-    WidgetRef ref,
-    SongLyrics lyrics,
-    List<LyricLine> lines,
-  ) {
+  Widget _lookupForm(String message) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Sửa tên bài để tìm lời',
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.search,
+                onSubmitted: _retry,
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => _retry(_titleController.text),
+                child: const Text('Tìm lại lời'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLyrics(SongLyrics lyrics) {
+    if (lyrics.synced.isEmpty) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: SelectableText(
+          lyrics.plain ?? '',
+          style: const TextStyle(fontSize: 16, height: 1.6),
+        ),
+      );
+    }
+    final lines = lyrics.synced;
+    final seek = widget.seek;
+    final active = seek == null
+        ? -1
+        : ref.watch(
+            positionDataProvider.select((state) {
+              final position = state.valueOrNull?.position ?? Duration.zero;
+              return LrcParser.activeIndexAt(lines, position);
+            }),
+          );
+    return Column(
+      children: [
+        ListTile(
+          contentPadding: const EdgeInsets.only(left: 24, right: 14),
+          title: Text(
+            _manualTitle ?? widget.track.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: IconButton(
+            icon: const Icon(Icons.auto_awesome),
+            tooltip: 'Chia sẻ Lyric Card',
+            onPressed: () => _share(lines),
+          ),
+        ),
+        Expanded(
+          child: _TimedLyrics(
+            key: ValueKey(_manualTitle),
+            lines: lines,
+            activeIndex: active,
+            onLineTap: seek == null ? null : (line) => seek(line.timestamp),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _share(List<LyricLine> lines) {
     final palette =
         ref.read(dynamicPaletteProvider).valueOrNull ??
         DynamicPaletteColors.fallback;
@@ -247,34 +209,9 @@ class _LyricsPanel extends ConsumerWidget {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ShareLyricCardSheet(
-        track: chapter == null
-            ? track
-            : track.copyWith(
-                title: lyrics.trackName ?? chapter!.title,
-                artist: lyrics.artistName,
-              ),
+        track: widget.track.copyWith(title: _manualTitle),
         lyrics: lines,
         palette: palette,
-      ),
-    );
-  }
-}
-
-class _LyricsEmpty extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const _LyricsEmpty({required this.message, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(message, textAlign: TextAlign.center),
-          TextButton(onPressed: onRetry, child: const Text('Thử lại')),
-        ],
       ),
     );
   }

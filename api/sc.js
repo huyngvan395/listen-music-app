@@ -131,6 +131,26 @@ async function resolve(params) {
   return { url: stream.href };
 }
 
+async function comments(params) {
+  const trackId = params.get('track_id');
+  if (!trackId || !/^[1-9]\d{0,19}$/.test(trackId)) {
+    throw new ProxyError(400, 'Invalid SoundCloud track ID');
+  }
+  const url = new URL(`/tracks/${trackId}/comments`, API_ORIGIN);
+  url.search = new URLSearchParams({
+    limit: '50', offset: '0', threaded: '1', linked_partitioning: '1',
+  });
+  const body = await readSoundCloud(url);
+  if (!Array.isArray(body?.collection)) {
+    throw new ProxyError(502, 'Invalid SoundCloud comments response');
+  }
+  return {
+    collection: body.collection
+      .filter(comment => typeof comment?.body === 'string')
+      .map(comment => ({ body: comment.body })),
+  };
+}
+
 function json(response, status, payload) {
   response.statusCode = status;
   response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -163,6 +183,8 @@ module.exports = async function handler(request, response) {
         return json(response, 200, await search(params));
       case 'resolve':
         return json(response, 200, await resolve(params));
+      case 'comments':
+        return json(response, 200, await comments(params));
       default:
         return json(response, 400, { error: 'Unknown SoundCloud action' });
     }

@@ -53,10 +53,6 @@ enum MoodType {
 
 @immutable
 class Track {
-  static final _mixKeywords = RegExp(
-    r'\b(mix|non ?stop|mash ?up|lien khuc|tuyen tap|full [12] ?h)\b',
-  );
-
   final String id;
   final String title;
   final String artist;
@@ -87,10 +83,6 @@ class Track {
       (transcodingUrl != null || hlsTranscodingUrl != null);
 
   bool get hasStreamIdentity => hasSoundCloudStream || audiusStream != null;
-
-  bool get isLongMix =>
-      duration >= const Duration(minutes: 12) ||
-      _mixKeywords.hasMatch(VietnameseNormalizer.normalize(title));
 
   (String, String) get recordingKey => (
     VietnameseNormalizer.normalize(title),
