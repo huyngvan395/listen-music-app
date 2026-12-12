@@ -16,11 +16,18 @@ import '../../../core/widgets/glass_container.dart';
 import 'mix_tracklist_panel.dart';
 import 'player_lyrics_sheet.dart';
 
-class FullPlayerScreen extends ConsumerWidget {
+class FullPlayerScreen extends ConsumerStatefulWidget {
   const FullPlayerScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FullPlayerScreen> createState() => _FullPlayerScreenState();
+}
+
+class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
+  bool _showDesktopLyrics = true;
+
+  @override
+  Widget build(BuildContext context) {
     final track = ref.watch(currentTrackProvider).valueOrNull;
     if (track == null) {
       return Scaffold(
@@ -70,6 +77,8 @@ class FullPlayerScreen extends ConsumerWidget {
       double.infinity,
     );
 
+    final isWideScreen = MediaQuery.sizeOf(context).width >= 900;
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 500),
       decoration: BoxDecoration(
@@ -112,272 +121,368 @@ class FullPlayerScreen extends ConsumerWidget {
             IconButton(
               icon: Icon(
                 mix.isMix ? Icons.queue_music_rounded : Icons.lyrics_rounded,
+                color: isWideScreen && _showDesktopLyrics
+                    ? palette.primary
+                    : null,
               ),
-              tooltip: mix.isMix ? mixTracklistTitle : 'Xem lời bài hát',
-              onPressed: () => _showLyricsSheet(context),
+              tooltip: isWideScreen
+                  ? (_showDesktopLyrics ? 'Ẩn cột lời' : 'Hiện cột lời')
+                  : (mix.isMix ? mixTracklistTitle : 'Xem lời bài hát'),
+              onPressed: () {
+                if (isWideScreen) {
+                  setState(() => _showDesktopLyrics = !_showDesktopLyrics);
+                } else {
+                  _showLyricsSheet(context);
+                }
+              },
             ),
           ],
         ),
         body: SafeArea(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: playerPadding),
-            child: Column(
-              children: [
-                const SizedBox(height: 10),
-                Expanded(child: _buildArtworkView(track, palette)),
-                const SizedBox(height: 18),
-                // Tiêu đề, nghệ sĩ & nút yêu thích
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 900;
+              final playerControls = _buildPlayerColumn(
+                context: context,
+                track: track,
+                palette: palette,
+                isPlaying: isPlaying,
+                load: load,
+                loadFailureDetail: loadFailure?.detail,
+                showPreparing: showPreparing,
+                switching: switching,
+                canSeek: canSeek,
+                posData: posData,
+                shuffle: shuffle,
+                loopMode: loopMode,
+                speed: speed,
+                sleepTimer: sleepTimer,
+                isFavorite: isFavorite,
+                mix: mix,
+                chapterIndex: chapterIndex,
+                chapter: chapter,
+                durationMs: durationMs,
+                isWide: isWide,
+              );
+
+              if (!isWide) {
+                return Padding(
+                  padding: EdgeInsets.symmetric(horizontal: playerPadding),
+                  child: playerControls,
+                );
+              }
+
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1280),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(32, 8, 32, 20),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: 44,
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 480),
+                              child: playerControls,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            track.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              color: Colors.white.withValues(alpha: 0.72),
-                            ),
-                          ),
-                          if (chapter != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: InkWell(
-                                onTap: () => _showLyricsSheet(context),
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 220),
-                                  child: Text(
-                                    'Đang phát khúc ${chapterIndex + 1}/${mix.chapters.length} • ${chapter.title}',
-                                    key: ValueKey((
-                                      track.id,
-                                      chapter.startTime,
-                                    )),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: palette.primary,
-                                    ),
-                                  ),
-                                ),
+                        ),
+                        if (_showDesktopLyrics) ...[
+                          const SizedBox(width: 32),
+                          Expanded(
+                            flex: 56,
+                            child: GlassContainer(
+                              borderRadius: BorderRadius.circular(24),
+                              tintColor: Colors.black,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.1),
+                              ),
+                              child: const PlayerLyricsOrChaptersPanel(
+                                showHeading: false,
+                                embeddedDesktop: true,
                               ),
                             ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        isFavorite ? Icons.favorite : Icons.favorite_border,
-                        color: isFavorite ? AppTheme.accentPink : Colors.white,
-                        size: 28,
-                      ),
-                      onPressed: () =>
-                          ref.read(favoritesProvider.notifier).toggle(track),
-                    ),
-                  ],
-                ),
-                if ((showPreparing ? 'Đang chuẩn bị phát…' : load.message)
-                    case final message?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      message,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ),
-                if ((load == TrackLoadState.failed ||
-                        load == TrackLoadState.unavailable) &&
-                    loadFailure != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      'Lỗi: ${loadFailure.detail}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white54,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 10),
-                // Thanh tua thời gian
-                Slider(
-                  value: posData.position.inMilliseconds
-                      .clamp(0, durationMs)
-                      .toDouble(),
-                  max: durationMs > 0 ? durationMs.toDouble() : 1.0,
-                  activeColor: palette.primary,
-                  semanticFormatterCallback: (value) =>
-                      formatDuration(Duration(milliseconds: value.round())),
-                  onChanged: !canSeek || durationMs == 0
-                      ? null
-                      : (value) {
-                          ref
-                              .read(audioHandlerProvider)
-                              .seek(Duration(milliseconds: value.round()));
-                        },
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        formatDuration(posData.position),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white70,
-                        ),
-                      ),
-                      Text(
-                        formatDuration(posData.duration),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white70,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                // Điều khiển chính: Shuffle, Prev, Play/Pause, Next, Loop
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      icon: Icon(
-                        Icons.shuffle_rounded,
-                        color: shuffle ? palette.primary : Colors.white60,
-                      ),
-                      onPressed: () =>
-                          ref.read(audioHandlerProvider).toggleShuffle(),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.skip_previous_rounded, size: 38),
-                      onPressed: () =>
-                          ref.read(audioHandlerProvider).skipToPrevious(),
-                    ),
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white,
-                        boxShadow: [
-                          BoxShadow(
-                            color: palette.primary.withValues(alpha: 0.45),
-                            blurRadius: 18,
                           ),
                         ],
-                      ),
-                      child: IconButton(
-                        iconSize: 42,
-                        color: Colors.black,
-                        tooltip: isPlaying ? 'Tạm dừng' : 'Phát',
-                        icon: showPreparing
-                            ? const SizedBox.square(
-                                dimension: 26,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.black,
-                                ),
-                              )
-                            : Icon(
-                                isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                              ),
-                        onPressed: load == TrackLoadState.loading || switching
-                            ? null
-                            : () {
-                                final handler = ref.read(audioHandlerProvider);
-                                if (isPlaying) {
-                                  handler.pause();
-                                } else {
-                                  handler.play();
-                                }
-                              },
-                      ),
+                      ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.skip_next_rounded, size: 38),
-                      onPressed: () =>
-                          ref.read(audioHandlerProvider).skipToNext(),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        loopMode == AppLoopMode.one
-                            ? Icons.repeat_one_rounded
-                            : Icons.repeat_rounded,
-                        color: loopMode == AppLoopMode.off
-                            ? Colors.white60
-                            : palette.primary,
-                      ),
-                      onPressed: () =>
-                          ref.read(audioHandlerProvider).cycleLoopMode(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                // Thanh công cụ phụ: Tốc độ phát, Hẹn giờ tắt nhạc, Hàng đợi phát
-                GlassContainer(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      TextButton.icon(
-                        onPressed: () => _showSpeedDialog(context, ref, speed),
-                        icon: const Icon(Icons.speed, size: 18),
-                        label: Text('${speed}x'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () =>
-                            _showSleepTimerSheet(context, ref, sleepTimer),
-                        icon: Icon(
-                          Icons.bedtime_outlined,
-                          size: 18,
-                          color: sleepTimer.isActive ? palette.primary : null,
-                        ),
-                        label: Text(
-                          sleepTimer.stopAfterCurrentTrack
-                              ? 'Hết bài'
-                              : (sleepTimer.remaining != null
-                                    ? formatDuration(sleepTimer.remaining!)
-                                    : 'Hẹn giờ'),
-                        ),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => _showQueueSheet(context),
-                        icon: const Icon(Icons.queue_music, size: 18),
-                        label: const Text('Hàng đợi'),
-                      ),
-                    ],
                   ),
                 ),
-                const SizedBox(height: 16),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildPlayerColumn({
+    required BuildContext context,
+    required Track track,
+    required DynamicPaletteColors palette,
+    required bool isPlaying,
+    required TrackLoadState load,
+    required String? loadFailureDetail,
+    required bool showPreparing,
+    required bool switching,
+    required bool canSeek,
+    required PositionData posData,
+    required bool shuffle,
+    required AppLoopMode loopMode,
+    required double speed,
+    required SleepTimerState sleepTimer,
+    required bool isFavorite,
+    required MixTrackData mix,
+    required int chapterIndex,
+    required MixChapter? chapter,
+    required int durationMs,
+    required bool isWide,
+  }) {
+    return Column(
+      children: [
+        const SizedBox(height: 8),
+        Flexible(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isWide ? 360 : double.infinity,
+              maxHeight: isWide ? 360 : double.infinity,
+            ),
+            child: _buildArtworkView(track, palette),
+          ),
+        ),
+        const SizedBox(height: 16),
+        // Tiêu đề, nghệ sĩ & nút yêu thích
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    track.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ),
+                  if (chapter != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: InkWell(
+                        onTap: isWide ? null : () => _showLyricsSheet(context),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          child: Text(
+                            'Đang phát khúc ${chapterIndex + 1}/${mix.chapters.length} • ${chapter.title}',
+                            key: ValueKey((track.id, chapter.startTime)),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: palette.primary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: Icon(
+                isFavorite ? Icons.favorite : Icons.favorite_border,
+                color: isFavorite ? AppTheme.accentPink : Colors.white,
+                size: 28,
+              ),
+              onPressed: () =>
+                  ref.read(favoritesProvider.notifier).toggle(track),
+            ),
+          ],
+        ),
+        if ((showPreparing ? 'Đang chuẩn bị phát…' : load.message)
+            case final message?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
+        if ((load == TrackLoadState.failed ||
+                load == TrackLoadState.unavailable) &&
+            loadFailureDetail != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Lỗi: $loadFailureDetail',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          ),
+        const SizedBox(height: 8),
+        // Thanh tua thời gian
+        Slider(
+          value: posData.position.inMilliseconds
+              .clamp(0, durationMs)
+              .toDouble(),
+          max: durationMs > 0 ? durationMs.toDouble() : 1.0,
+          activeColor: palette.primary,
+          semanticFormatterCallback: (value) =>
+              formatDuration(Duration(milliseconds: value.round())),
+          onChanged: !canSeek || durationMs == 0
+              ? null
+              : (value) {
+                  ref
+                      .read(audioHandlerProvider)
+                      .seek(Duration(milliseconds: value.round()));
+                },
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                formatDuration(posData.position),
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+              Text(
+                formatDuration(posData.duration),
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // Điều khiển chính: Shuffle, Prev, Play/Pause, Next, Loop
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            IconButton(
+              icon: Icon(
+                Icons.shuffle_rounded,
+                color: shuffle ? palette.primary : Colors.white60,
+              ),
+              onPressed: () => ref.read(audioHandlerProvider).toggleShuffle(),
+            ),
+            IconButton(
+              icon: const Icon(Icons.skip_previous_rounded, size: 38),
+              onPressed: () =>
+                  ref.read(audioHandlerProvider).skipToPrevious(),
+            ),
+            Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: palette.primary.withValues(alpha: 0.45),
+                    blurRadius: 18,
+                  ),
+                ],
+              ),
+              child: IconButton(
+                iconSize: 42,
+                color: Colors.black,
+                tooltip: isPlaying ? 'Tạm dừng' : 'Phát',
+                icon: showPreparing
+                    ? const SizedBox.square(
+                        dimension: 26,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.black,
+                        ),
+                      )
+                    : Icon(
+                        isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                      ),
+                onPressed: load == TrackLoadState.loading || switching
+                    ? null
+                    : () {
+                        final handler = ref.read(audioHandlerProvider);
+                        if (isPlaying) {
+                          handler.pause();
+                        } else {
+                          handler.play();
+                        }
+                      },
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.skip_next_rounded, size: 38),
+              onPressed: () => ref.read(audioHandlerProvider).skipToNext(),
+            ),
+            IconButton(
+              icon: Icon(
+                loopMode == AppLoopMode.one
+                    ? Icons.repeat_one_rounded
+                    : Icons.repeat_rounded,
+                color: loopMode == AppLoopMode.off
+                    ? Colors.white60
+                    : palette.primary,
+              ),
+              onPressed: () => ref.read(audioHandlerProvider).cycleLoopMode(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        // Thanh công cụ phụ: Tốc độ phát, Hẹn giờ tắt nhạc, Hàng đợi phát
+        GlassContainer(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          borderRadius: BorderRadius.circular(14),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              TextButton.icon(
+                onPressed: () => _showSpeedDialog(context, ref, speed),
+                icon: const Icon(Icons.speed, size: 18),
+                label: Text('${speed}x'),
+              ),
+              TextButton.icon(
+                onPressed: () =>
+                    _showSleepTimerSheet(context, ref, sleepTimer),
+                icon: Icon(
+                  Icons.bedtime_outlined,
+                  size: 18,
+                  color: sleepTimer.isActive ? palette.primary : null,
+                ),
+                label: Text(
+                  sleepTimer.stopAfterCurrentTrack
+                      ? 'Hết bài'
+                      : (sleepTimer.remaining != null
+                            ? formatDuration(sleepTimer.remaining!)
+                            : 'Hẹn giờ'),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _showQueueSheet(context),
+                icon: const Icon(Icons.queue_music, size: 18),
+                label: const Text('Hàng đợi'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
     );
   }
 

@@ -1,14 +1,32 @@
 import '../models/lyric_line.dart';
 
-/// Bộ phân tích lời bài hát chuẩn `.lrc` (hỗ trợ nhiều mốc thời gian trên một dòng).
+/// Bộ phân tích lời bài hát chuẩn `.lrc`:
+/// - Quy đổi chính xác mili-giây cho 1, 2, 3 chữ số thập phân.
+/// - Hỗ trợ nhiều mốc thời gian trên cùng một dòng.
+/// - Đọc thẻ `[offset:+/-ms]` để bù trễ đồng bộ.
+/// - Lọc sạch các dòng credit rác (NetEase / Lyricist / Composer).
 class LrcParser {
   static final RegExp _timeTagRegex = RegExp(
     r'\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]',
+  );
+  static final RegExp _offsetTagRegex = RegExp(
+    r'\[offset:\s*([+-]?\d+)\s*\]',
+    caseSensitive: false,
+  );
+  static final RegExp _creditLineRegex = RegExp(
+    r'^(?:作词|作曲|编曲|制作人|和声|混音|母带|录音|出品|发行|lyricist|composer|arranger|producer)\s*[:：]',
+    caseSensitive: false,
   );
 
   static List<LyricLine> parse(String? lrcContent) {
     if (lrcContent == null || lrcContent.trim().isEmpty) {
       return const [];
+    }
+
+    var offsetMs = 0;
+    final offsetMatch = _offsetTagRegex.firstMatch(lrcContent);
+    if (offsetMatch != null) {
+      offsetMs = int.tryParse(offsetMatch.group(1) ?? '0') ?? 0;
     }
 
     final lines = <LyricLine>[];
@@ -17,28 +35,27 @@ class LrcParser {
       if (matches.isEmpty) continue;
 
       final text = rawLine.replaceAll(_timeTagRegex, '').trim();
-      if (text.isEmpty) continue;
+      if (text.isEmpty || _creditLineRegex.hasMatch(text)) continue;
 
       for (final match in matches) {
         final minutes = int.tryParse(match.group(1) ?? '0') ?? 0;
         final seconds = int.tryParse(match.group(2) ?? '0') ?? 0;
-        final fracStr = match.group(3) ?? '0';
-        int milliseconds = 0;
-        if (fracStr.length == 1) {
-          milliseconds = (int.tryParse(fracStr) ?? 0) * 100;
-        } else if (fracStr.length == 2) {
-          milliseconds = (int.tryParse(fracStr) ?? 0) * 10;
-        } else if (fracStr.length >= 3) {
-          milliseconds = int.tryParse(fracStr.substring(0, 3)) ?? 0;
-        }
+        final fracStr = match.group(3) ?? '';
+        final milliseconds = fracStr.isEmpty
+            ? 0
+            : int.tryParse(fracStr.padRight(3, '0').substring(0, 3)) ?? 0;
 
-        lines.add(
-          LyricLine(
-            timestamp: Duration(
+        final rawMs =
+            Duration(
               minutes: minutes,
               seconds: seconds,
               milliseconds: milliseconds,
-            ),
+            ).inMilliseconds +
+            offsetMs;
+
+        lines.add(
+          LyricLine(
+            timestamp: Duration(milliseconds: rawMs < 0 ? 0 : rawMs),
             text: text,
           ),
         );
@@ -49,11 +66,20 @@ class LrcParser {
     return lines;
   }
 
-  /// Tìm chỉ số dòng lời bài hát đang khớp với [position] hiện tại.
-  static int activeIndexAt(List<LyricLine> lines, Duration position) {
+  /// Trả về chỉ số dòng đang hát tại [position] cộng bù [userOffset].
+  /// Nếu chưa tới mốc đầu tiên thì trả về `-1`.
+  static int activeIndexAt(
+    List<LyricLine> lines,
+    Duration position, {
+    Duration userOffset = Duration.zero,
+  }) {
+    if (lines.isEmpty) return -1;
+    final effective = position + userOffset;
+    if (effective < lines.first.timestamp) return -1;
+
     int active = -1;
     for (int i = 0; i < lines.length; i++) {
-      if (lines[i].timestamp <= position) {
+      if (lines[i].timestamp <= effective) {
         active = i;
       } else {
         break;

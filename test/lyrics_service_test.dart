@@ -106,13 +106,13 @@ void main() {
               {
                 'trackName': 'Duong Ve',
                 'artistName': 'An',
-                'duration': 270,
+                'duration': 245,
                 'syncedLyrics': '[00:10] Bản gần hơn',
               },
               {
                 'trackName': 'Đường Về',
                 'artistName': 'An',
-                'duration': 350,
+                'duration': 258,
                 'syncedLyrics': '[00:10] Bản xa hơn',
               },
             ],
@@ -227,4 +227,36 @@ void main() {
     expect((await service.load(_song))?.synced.single.text, 'Lời mới');
     expect(getCalls, 2);
   });
+
+  test(
+    'rejects English false-positive lyrics for Vietnamese song "NGƯỜI DƯNG"',
+    () async {
+      final service = LyricsService(
+        _mockDio((uri) {
+          if (uri.host == 'lrclib.net' && uri.path == '/api/search') {
+            return (
+              200,
+              [
+                {
+                  'trackName': 'All Work and No Play',
+                  'artistName': 'Paul R. Wallner (Jack)',
+                  'duration': 210,
+                  'syncedLyrics':
+                      '[00:05.00]Makes jack a dull boy\n[00:10.00]Give my gods a try',
+                },
+              ],
+            );
+          }
+          return (404, {});
+        }),
+      );
+      const jackSong = (
+        title: 'JACK - J97 NGƯỜI DƯNG Album TAM THÁI TỬ - Track No.2 - J97',
+        artist: 'Đăng Quý',
+        duration: Duration(seconds: 215),
+        embeddedLrc: null,
+      );
+      expect(await service.load(jackSong), isNull);
+    },
+  );
 }

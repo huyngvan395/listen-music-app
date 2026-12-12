@@ -15,17 +15,60 @@ typedef LyricsRequest = ({
   String? embeddedLrc,
 });
 
+class LyricsCandidate {
+  final String trackName;
+  final String artistName;
+  final Duration? duration;
+  final String source;
+  final List<LyricLine> synced;
+  final String? plain;
+  final double score;
+
+  const LyricsCandidate({
+    required this.trackName,
+    required this.artistName,
+    this.duration,
+    required this.source,
+    this.synced = const [],
+    this.plain,
+    this.score = 0,
+  });
+
+  bool get isSynced => synced.isNotEmpty;
+}
+
 class SongLyrics {
   final List<LyricLine> synced;
   final String? plain;
+  final String source;
+  final Duration? duration;
+  final List<LyricsCandidate> candidates;
 
-  const SongLyrics({this.synced = const [], this.plain});
+  const SongLyrics({
+    this.synced = const [],
+    this.plain,
+    this.source = 'LRCLIB',
+    this.duration,
+    this.candidates = const [],
+  });
+
+  SongLyrics selectCandidate(LyricsCandidate candidate) {
+    return SongLyrics(
+      synced: candidate.synced,
+      plain: candidate.plain,
+      source: candidate.source,
+      duration: candidate.duration,
+      candidates: candidates,
+    );
+  }
 }
 
 class LyricsService {
   static const _webApiBase = String.fromEnvironment('WEB_API_BASE_URL');
   static const _lrclib = 'lrclib.net';
   static const _netease = 'music.163.com';
+  static const double minTitleScore = 0.72;
+  static const int maxDurationDeltaSeconds = 35;
 
   final Dio _dio;
   final _cache = <LyricsRequest, Future<SongLyrics?>>{};
@@ -40,17 +83,41 @@ class LyricsService {
 
   Future<SongLyrics?> _load(LyricsRequest request) async {
     final embedded = LrcParser.parse(request.embeddedLrc);
-    if (embedded.isNotEmpty) return SongLyrics(synced: embedded);
+    if (embedded.isNotEmpty) {
+      final candidate = LyricsCandidate(
+        trackName: request.title,
+        artistName: request.artist,
+        duration: request.duration,
+        source: 'Embedded',
+        synced: embedded,
+        score: 100,
+      );
+      return SongLyrics(
+        synced: embedded,
+        source: 'Embedded',
+        duration: request.duration,
+        candidates: [candidate],
+      );
+    }
 
     final meta = TrackMetadataCleaner.parseTrackMeta(
       request.title,
       request.artist,
     );
     if (meta.title.isEmpty) return null;
+
     final duration = request.duration?.inSeconds ?? 0;
     final seconds = duration > 0 && duration <= 3600 ? duration : null;
-    SongLyrics? plainFallback;
+    final allowDurationMismatch = TrackMetadataCleaner.isSpeedOrRemix(
+      request.title,
+    );
+    final requireVietnameseLyrics = TrackMetadataCleaner.hasVietnameseDiacritics(
+      meta.title,
+    );
 
+    final validCandidates = <LyricsCandidate>[];
+
+    // 1. LRCLIB /api/get
     for (final credit in meta.credits) {
       if (credit.artist.isEmpty) continue;
       final response = await _get(
@@ -61,11 +128,24 @@ class LyricsService {
         }),
       );
       if (response is! Map) continue;
-      final lyrics = _parseLrclib(response);
-      if (lyrics?.synced.isNotEmpty == true) return lyrics;
-      plainFallback ??= lyrics;
+      final candidate = _evaluateLrclibRecord(
+        response,
+        meta: meta,
+        seconds: seconds,
+        allowDurationMismatch: allowDurationMismatch,
+        requireVietnameseLyrics: requireVietnameseLyrics,
+        fallbackTitle: credit.title,
+        fallbackArtist: credit.artist,
+      );
+      if (candidate != null) {
+        _addCandidate(validCandidates, candidate);
+        if (candidate.isSynced && candidate.score >= 18) {
+          return _buildResult(validCandidates);
+        }
+      }
     }
 
+    // 2. LRCLIB /api/search
     final queries = {
       for (final credit in meta.credits)
         if (credit.artist.isNotEmpty) '${credit.title} ${credit.artist}',
@@ -76,15 +156,39 @@ class LyricsService {
         Uri.https(_lrclib, '/api/search', {'q': query}),
       );
       if (response is! List) continue;
-      final lyrics = _bestLrclib(response, meta, seconds);
-      if (lyrics?.synced.isNotEmpty == true) return lyrics;
-      plainFallback ??= lyrics;
+      for (final record in response.whereType<Map>()) {
+        final candidate = _evaluateLrclibRecord(
+          record,
+          meta: meta,
+          seconds: seconds,
+          allowDurationMismatch: allowDurationMismatch,
+          requireVietnameseLyrics: requireVietnameseLyrics,
+        );
+        if (candidate != null) {
+          _addCandidate(validCandidates, candidate);
+        }
+      }
+      if (validCandidates.any((c) => c.isSynced)) {
+        return _buildResult(validCandidates);
+      }
     }
 
-    final neteaseLyrics = await _fromNetEase(queries, meta, seconds);
-    if (neteaseLyrics != null) return neteaseLyrics;
-    if (plainFallback != null) return plainFallback;
+    // 3. NetEase
+    final neteaseCandidates = await _fromNetEase(
+      queries,
+      meta: meta,
+      seconds: seconds,
+      allowDurationMismatch: allowDurationMismatch,
+      requireVietnameseLyrics: requireVietnameseLyrics,
+    );
+    for (final c in neteaseCandidates) {
+      _addCandidate(validCandidates, c);
+    }
+    if (validCandidates.any((c) => c.isSynced)) {
+      return _buildResult(validCandidates);
+    }
 
+    // 4. Lyrics.ovh (plain text)
     for (final credit in meta.credits) {
       if (credit.artist.isEmpty) continue;
       final url = kIsWeb
@@ -100,43 +204,89 @@ class LyricsService {
             );
       final response = await _get(url);
       final plain = response is Map ? _text(response['lyrics']) : null;
-      if (plain != null) return SongLyrics(plain: plain);
-    }
-    return null;
-  }
-
-  SongLyrics? _bestLrclib(List results, CleanedTrackMeta meta, int? seconds) {
-    SongLyrics? best;
-    var bestScore = -1.0;
-    for (final record in results.whereType<Map>()) {
-      final score = _matchScore(
-        meta,
-        record['trackName'] ?? record['name'],
-        record['artistName'],
-        record['duration'],
-        seconds,
-      );
-      if (score == null) continue;
-      final lyrics = _parseLrclib(record);
-      if (lyrics == null) continue;
-      final ranked = score + (lyrics.synced.isNotEmpty ? 20 : 0);
-      if (ranked > bestScore) {
-        best = lyrics;
-        bestScore = ranked;
+      if (plain == null) continue;
+      if (requireVietnameseLyrics &&
+          !TrackMetadataCleaner.hasVietnameseDiacritics(plain)) {
+        continue;
       }
+      _addCandidate(
+        validCandidates,
+        LyricsCandidate(
+          trackName: credit.title,
+          artistName: credit.artist,
+          source: 'Lyrics.ovh',
+          plain: plain,
+          score: 8.0,
+        ),
+      );
+      break;
     }
-    return best;
+
+    return _buildResult(validCandidates);
   }
 
-  Future<SongLyrics?> _fromNetEase(
-    Set<String> queries,
-    CleanedTrackMeta meta,
-    int? seconds,
-  ) async {
+  LyricsCandidate? _evaluateLrclibRecord(
+    Map record, {
+    required CleanedTrackMeta meta,
+    required int? seconds,
+    required bool allowDurationMismatch,
+    required bool requireVietnameseLyrics,
+    String? fallbackTitle,
+    String? fallbackArtist,
+  }) {
+    final trackName =
+        _text(record['trackName'] ?? record['name']) ?? fallbackTitle ?? '';
+    final artistName = _text(record['artistName']) ?? fallbackArtist ?? '';
+    final score = scoreCandidate(
+      meta: meta,
+      candidateTitle: trackName,
+      candidateArtist: artistName,
+      candidateDurationSeconds: record['duration'] is num
+          ? (record['duration'] as num).toDouble()
+          : null,
+      trackDurationSeconds: seconds,
+      allowDurationMismatch: allowDurationMismatch,
+    );
+    if (score == null) return null;
+
+    final synced = LrcParser.parse(_text(record['syncedLyrics']));
+    final plain = _text(record['plainLyrics']);
+    if (synced.isEmpty && plain == null) return null;
+
+    final lyricsBody = synced.isNotEmpty
+        ? synced.map((l) => l.text).join('\n')
+        : (plain ?? '');
+    if (requireVietnameseLyrics &&
+        !TrackMetadataCleaner.hasVietnameseDiacritics(lyricsBody)) {
+      return null;
+    }
+
+    final durNum = record['duration'];
+    return LyricsCandidate(
+      trackName: trackName,
+      artistName: artistName,
+      duration: durNum is num ? Duration(seconds: durNum.round()) : null,
+      source: 'LRCLIB',
+      synced: synced,
+      plain: plain,
+      score: score + (synced.isNotEmpty ? 20 : 0),
+    );
+  }
+
+  Future<List<LyricsCandidate>> _fromNetEase(
+    Set<String> queries, {
+    required CleanedTrackMeta meta,
+    required int? seconds,
+    required bool allowDurationMismatch,
+    required bool requireVietnameseLyrics,
+  }) async {
     final requested = <String>{};
+    final out = <LyricsCandidate>[];
+
     for (final query in queries) {
       final songs = await _searchNetEase(query);
-      final ranked = <({String id, double score})>[];
+      final ranked =
+          <({String id, String name, String artist, Duration? dur, double score})>[];
       for (final song in songs.whereType<Map>()) {
         final id = song['id'];
         if (id is! int || id <= 0 || requested.contains('$id')) continue;
@@ -144,19 +294,30 @@ class LyricsService {
         final artist = artists is List
             ? artists
                   .whereType<Map>()
-                  .map((artist) => _text(artist['name']))
+                  .map((a) => _text(a['name']))
                   .nonNulls
                   .join(' & ')
             : '';
-        final duration = song['duration'];
-        final score = _matchScore(
-          meta,
-          song['name'],
-          artist,
-          duration is num ? duration / 1000 : null,
-          seconds,
+        final durationMs = song['duration'];
+        final durSec = durationMs is num ? durationMs / 1000.0 : null;
+        final name = _text(song['name']) ?? '';
+        final score = scoreCandidate(
+          meta: meta,
+          candidateTitle: name,
+          candidateArtist: artist,
+          candidateDurationSeconds: durSec,
+          trackDurationSeconds: seconds,
+          allowDurationMismatch: allowDurationMismatch,
         );
-        if (score != null) ranked.add((id: '$id', score: score));
+        if (score != null) {
+          ranked.add((
+            id: '$id',
+            name: name,
+            artist: artist,
+            dur: durSec != null ? Duration(seconds: durSec.round()) : null,
+            score: score,
+          ));
+        }
       }
       ranked.sort((a, b) => b.score.compareTo(a.score));
       for (final item in ranked.take(3)) {
@@ -173,10 +334,26 @@ class LyricsService {
         final synced = response is Map && response['lrc'] is Map
             ? LrcParser.parse(_text(response['lrc']['lyric']))
             : const <LyricLine>[];
-        if (synced.isNotEmpty) return SongLyrics(synced: synced);
+        if (synced.isEmpty) continue;
+        final body = synced.map((l) => l.text).join('\n');
+        if (requireVietnameseLyrics &&
+            !TrackMetadataCleaner.hasVietnameseDiacritics(body)) {
+          continue;
+        }
+        out.add(
+          LyricsCandidate(
+            trackName: item.name,
+            artistName: item.artist,
+            duration: item.dur,
+            source: 'NetEase',
+            synced: synced,
+            score: item.score + 20,
+          ),
+        );
       }
+      if (out.any((c) => c.isSynced)) break;
     }
-    return null;
+    return out;
   }
 
   Future<List> _searchNetEase(String query) async {
@@ -204,38 +381,53 @@ class LyricsService {
         : const [];
   }
 
-  double? _matchScore(
-    CleanedTrackMeta meta,
-    Object? title,
-    Object? artist,
-    Object? duration,
-    int? seconds,
-  ) {
-    final rawTitle = _text(title) ?? '';
-    final targetTitle = _normalizeTitle(rawTitle);
+  /// Quy tắc chấm điểm & loại bỏ cứng áp dụng cho tất cả nguồn lời bài hát.
+  static double? scoreCandidate({
+    required CleanedTrackMeta meta,
+    required String candidateTitle,
+    required String candidateArtist,
+    double? candidateDurationSeconds,
+    int? trackDurationSeconds,
+    bool allowDurationMismatch = false,
+  }) {
+    final targetTitle = _normalizeTitle(candidateTitle);
     if (targetTitle.isEmpty) return null;
-    final targetArtist = _text(artist) ?? '';
-    final delta = duration is num && seconds != null
-        ? (duration - seconds).abs()
+
+    final delta =
+        candidateDurationSeconds != null && trackDurationSeconds != null
+        ? (candidateDurationSeconds - trackDurationSeconds).abs()
         : null;
+
+    if (!allowDurationMismatch &&
+        delta != null &&
+        delta > maxDurationDeltaSeconds) {
+      return null;
+    }
 
     double? best;
     for (final credit in meta.credits) {
       final expected = _normalizeTitle(credit.title);
+      if (expected.isEmpty) continue;
+
+      final titleScore = VietnameseNormalizer.matchScore(expected, targetTitle);
+      if (titleScore < minTitleScore) {
+        continue;
+      }
+
       final artistScore = VietnameseNormalizer.matchScore(
         credit.artist,
-        targetArtist,
+        candidateArtist,
       );
       final exact = expected == targetTitle;
       if (!exact &&
-          (artistScore < 0.8 ||
-              (expected.length - targetTitle.length).abs() >
-                  expected.length * 0.15 ||
-              VietnameseNormalizer.matchScore(expected, targetTitle) < 0.85)) {
+          (expected.length - targetTitle.length).abs() >
+              expected.length * 0.35 &&
+          titleScore < 0.85) {
         continue;
       }
+
       final score =
-          (exact ? 12.0 : 6.0) +
+          (exact ? 12.0 : titleScore * 8.0) +
           artistScore * 4 +
           (delta == null ? 0.0 : 3 / (1 + delta / 12));
       if (best == null || score > best) best = score;
@@ -243,17 +435,36 @@ class LyricsService {
     return best;
   }
 
-  String _normalizeTitle(String input) {
-    final cleaned = TrackMetadataCleaner.cleanText(input);
-    return VietnameseNormalizer.normalize(cleaned.isEmpty ? input : cleaned);
+  void _addCandidate(List<LyricsCandidate> list, LyricsCandidate candidate) {
+    final key =
+        '${_normalizeTitle(candidate.trackName)}__${candidate.source}__${candidate.duration?.inSeconds ?? 0}';
+    final exists = list.any(
+      (c) =>
+          '${_normalizeTitle(c.trackName)}__${c.source}__${c.duration?.inSeconds ?? 0}' ==
+          key,
+    );
+    if (!exists) {
+      list.add(candidate);
+    }
   }
 
-  SongLyrics? _parseLrclib(Map record) {
-    final synced = LrcParser.parse(_text(record['syncedLyrics']));
-    final plain = _text(record['plainLyrics']);
-    return synced.isEmpty && plain == null
-        ? null
-        : SongLyrics(synced: synced, plain: plain);
+  SongLyrics? _buildResult(List<LyricsCandidate> candidates) {
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) => b.score.compareTo(a.score));
+    final top5 = candidates.take(5).toList();
+    final primary = top5.first;
+    return SongLyrics(
+      synced: primary.synced,
+      plain: primary.plain,
+      source: primary.source,
+      duration: primary.duration,
+      candidates: top5,
+    );
+  }
+
+  static String _normalizeTitle(String input) {
+    final cleaned = TrackMetadataCleaner.cleanText(input);
+    return VietnameseNormalizer.normalize(cleaned.isEmpty ? input : cleaned);
   }
 
   String? _text(Object? value) =>

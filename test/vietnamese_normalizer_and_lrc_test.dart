@@ -56,5 +56,37 @@ void main() {
         2,
       );
     });
+
+    test(
+      'converts 1/2/3-digit fractions, multi-timestamps, offset tag, and filters NetEase credits',
+      () {
+        const lrc = '''[offset:-500]
+[00:01.00]作词 : Tác giả A
+[00:02.00]作曲 : Nhạc sĩ B
+[00:03.00]Lyricist : Someone
+[00:15.20][01:22.40]Điệp khúc
+[01:23.45]Dòng hai chữ số
+[01:23.5]Dòng một chữ số''';
+
+        final lines = LrcParser.parse(lrc);
+        expect(lines.length, 4);
+        // [00:15.20] - 500ms = 14700ms
+        expect(lines[0].timestamp.inMilliseconds, 14700);
+        expect(lines[0].text, 'Điệp khúc');
+        // [01:22.40] - 500ms = 81900ms
+        expect(lines[1].timestamp.inMilliseconds, 81900);
+        // [01:23.45] - 500ms = 82950ms
+        expect(lines[2].timestamp.inMilliseconds, 82950);
+        // [01:23.5] - 500ms = 83000ms
+        expect(lines[3].timestamp.inMilliseconds, 83000);
+
+        // Without offset tag: [01:23.45] == 83450ms, [01:23.5] == 83500ms
+        final noOffset = LrcParser.parse(
+          '[01:23.45]A\n[01:23.5]B',
+        );
+        expect(noOffset[0].timestamp.inMilliseconds, 83450);
+        expect(noOffset[1].timestamp.inMilliseconds, 83500);
+      },
+    );
   });
 }

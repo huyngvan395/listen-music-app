@@ -18,10 +18,23 @@ class CleanedTrackMeta {
 class TrackMetadataCleaner {
   static final _creditSeparator = RegExp(r'\s+-\s+|\s*[–—|]\s*');
   static final _annotations = RegExp(r'\([^()]*\)|\[[^\[\]]*\]');
+  static final _albumOrEp = RegExp(
+    r'\b(?:album|ep)\b\s+.*$',
+    caseSensitive: false,
+  );
+  static final _trackOrPart = RegExp(
+    r'\b(?:track\s*(?:no\.?\s*)?\d+|vol\.?\s*\d+|part\s+\d+)\b',
+    caseSensitive: false,
+  );
   static final _noise = RegExp(
-    r'\b(?:official|mv|audio|video|lyrics?|remix|lo[ -]?fi(?:\s+ver(?:sion)?\.?)?|'
+    r'\b(?:official(?:\s+(?:mv|audio|video))?|mv|audio|video|lyrics?(?:\s+video)?|'
+    r'full\s+hd|hd|remix|lo[ -]?fi(?:\s+ver(?:sion)?\.?)?|'
     r'chill|cover|sped?\s*up|speed\s*up|slowed|reverb|(?:hot\s+)?tik\s*tok|full|'
     r'20(?:23|24|25|26))\b|\bprod\.',
+    caseSensitive: false,
+  );
+  static final _speedOrRemixRegex = RegExp(
+    r'\b(?:remix|lo[ -]?fi|sped?\s*up|speed\s*up|slowed|reverb|nightcore)\b',
     caseSensitive: false,
   );
   static final _production = RegExp(r'\bprod\.\s*.*$', caseSensitive: false);
@@ -33,9 +46,23 @@ class TrackMetadataCleaner {
   static final _whitespace = RegExp(r'\s+');
   static final _edges = RegExp(r'^[\s.\-&]+|[\s.\-&]+$');
   static final _artistClues = RegExp(
-    r'\bm-tp\b|\b(?:dj|band|orchestra)\b|\s(?:x|&|ft\.?|feat\.?)\s',
+    r'\bm-tp\b|\b(?:dj|band|orchestra|j97|jack)\b|\s(?:x|&|ft\.?|feat\.?)\s',
     caseSensitive: false,
   );
+  static final _vietnameseDiacriticsRegex = RegExp(
+    r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩ'
+    r'òóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ'
+    r'ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨ'
+    r'ÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]',
+  );
+
+  /// Nhận diện chuỗi có chứa ký tự tiếng Việt có dấu hay không.
+  static bool hasVietnameseDiacritics(String text) =>
+      _vietnameseDiacriticsRegex.hasMatch(text);
+
+  /// Nhận diện bài hát thuộc dạng remix / speed up / slowed / lofi.
+  static bool isSpeedOrRemix(String text) =>
+      _speedOrRemixRegex.hasMatch(text);
 
   static CleanedTrackMeta parseTrackMeta(String rawTitle, String rawUploader) {
     final uploader = cleanText(rawUploader);
@@ -50,15 +77,59 @@ class TrackMetadataCleaner {
         .map(cleanText)
         .where((part) => part.isNotEmpty)
         .toList();
-    if (parts.length < 2) {
+    if (parts.isEmpty) {
       return CleanedTrackMeta((
-        title: parts.firstOrNull ?? rawTitle.trim(),
+        title: rawTitle.trim(),
+        artist: uploader,
+      ));
+    }
+    if (parts.length == 1) {
+      return CleanedTrackMeta((
+        title: parts.first,
         artist: uploader,
       ));
     }
 
-    final first = parts[0];
-    final second = parts[1];
+    // Xử lý trường hợp có >= 3 phần hoặc tên nghệ sĩ bị lặp ở đầu & cuối tiêu đề
+    // VD: "JACK - J97 NGƯỜI DƯNG Album TAM THÁI TỬ - Track No.2 - J97"
+    if (parts.length >= 3) {
+      final first = parts.first;
+      final last = parts.last;
+      final middle = parts.sublist(1, parts.length - 1).join(' ').trim();
+      final normLast = VietnameseNormalizer.normalize(last);
+      final normMiddle = VietnameseNormalizer.normalize(middle);
+
+      // Nếu phần cuối lặp lại ở đầu hoặc cuối phần giữa (tên nghệ sĩ)
+      if (normLast.isNotEmpty &&
+          (normMiddle.startsWith('$normLast ') ||
+              normMiddle.endsWith(' $normLast'))) {
+        final strippedTitle = _stripTokenEdge(middle, last);
+        final combinedArtist =
+            _artistClues.hasMatch(first) &&
+                VietnameseNormalizer.normalize(first) != normLast
+            ? '$first - $last'
+            : last;
+        if (strippedTitle.isNotEmpty) {
+          return CleanedTrackMeta(
+            (title: strippedTitle, artist: combinedArtist),
+            (title: strippedTitle, artist: last),
+          );
+        }
+      }
+    }
+
+    var first = parts[0];
+    var second = parts[1];
+
+    // Nếu 1 trong 2 phần lặp lại tên phần còn lại ở đầu/cuối, gọt sạch
+    final normFirst = VietnameseNormalizer.normalize(first);
+    final normSecond = VietnameseNormalizer.normalize(second);
+    if (normFirst.isNotEmpty && normSecond.startsWith('$normFirst ')) {
+      second = _stripTokenEdge(second, first);
+    } else if (normSecond.isNotEmpty && normFirst.startsWith('$normSecond ')) {
+      first = _stripTokenEdge(first, second);
+    }
+
     final firstCredit = (title: first, artist: second);
     final secondCredit = (title: second, artist: first);
     // The separator alone cannot distinguish a title from an artist.
@@ -67,15 +138,28 @@ class TrackMetadataCleaner {
         : CleanedTrackMeta(firstCredit, secondCredit);
   }
 
+  static String _stripTokenEdge(String source, String token) {
+    final escaped = RegExp.escape(token.trim());
+    return source
+        .replaceFirst(RegExp('^$escaped\\s+', caseSensitive: false), '')
+        .replaceFirst(RegExp('\\s+$escaped\$', caseSensitive: false), '')
+        .trim();
+  }
+
   static String cleanText(String value) => value
       .replaceAllMapped(
         _annotations,
-        (match) => _noise.hasMatch(match[0]!) || _featured.hasMatch(match[0]!)
+        (match) => _noise.hasMatch(match[0]!) ||
+                _featured.hasMatch(match[0]!) ||
+                _trackOrPart.hasMatch(match[0]!) ||
+                _albumOrEp.hasMatch(match[0]!)
             ? ' '
             : match[0]!,
       )
       .replaceFirst(_production, '')
       .replaceFirst(_featured, '')
+      .replaceAll(_albumOrEp, ' ')
+      .replaceAll(_trackOrPart, ' ')
       .replaceAll(_noise, ' ')
       .replaceAll(_symbols, ' ')
       .replaceAll(_whitespace, ' ')

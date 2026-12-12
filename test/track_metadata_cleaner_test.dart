@@ -39,4 +39,18 @@ void main() {
     );
     expect(result.primary, (title: 'Đường Về', artist: 'An'));
   });
+
+  test('cleans noisy SoundCloud album/track tags and repeated artist names', () {
+    final result = TrackMetadataCleaner.parseTrackMeta(
+      'JACK - J97 NGƯỜI DƯNG Album TAM THÁI TỬ - Track No.2 - J97',
+      'Đăng Quý',
+    );
+    expect(result.title, 'NGƯỜI DƯNG');
+    expect(result.artist.toUpperCase(), contains('J97'));
+    expect(TrackMetadataCleaner.hasVietnameseDiacritics(result.title), isTrue);
+    expect(
+      TrackMetadataCleaner.hasVietnameseDiacritics('Give my gods a try'),
+      isFalse,
+    );
+  });
 }
