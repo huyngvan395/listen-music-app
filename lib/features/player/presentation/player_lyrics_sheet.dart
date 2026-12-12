@@ -100,9 +100,8 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
     final manual = title.isNotEmpty ? title : _manualTitle;
     final request = _request(manual);
     ref.read(lyricsServiceProvider).evict(request);
-    if (manual == _manualTitle) {
-      ref.invalidate(lyricsProvider(request));
-    } else {
+    ref.invalidate(lyricsProvider(request));
+    if (manual != _manualTitle) {
       setState(() => _manualTitle = manual);
     }
   }

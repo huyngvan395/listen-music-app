@@ -152,10 +152,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Sửa tên bài để tìm lời'), findsOneWidget);
+    await tester.tap(find.text('Tìm lại lời'));
+    await tester.pumpAndSettle();
+    expect(requests, ['Tên SoundCloud', 'Tên SoundCloud']);
     await tester.enterText(find.byType(TextField), 'Tên đã sửa');
     await tester.tap(find.text('Tìm lại lời'));
     await tester.pumpAndSettle();
-    expect(requests, ['Tên SoundCloud', 'Tên đã sửa']);
+    expect(requests, ['Tên SoundCloud', 'Tên SoundCloud', 'Tên đã sửa']);
     expect(find.text('Lời đã tìm thấy'), findsOneWidget);
   });
 }
