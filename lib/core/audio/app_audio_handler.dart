@@ -9,6 +9,7 @@ import 'package:rxdart/rxdart.dart';
 
 import '../models/resolved_audio.dart';
 import '../models/track.dart';
+import 'web_audio_clock.dart';
 
 enum AppLoopMode { off, all, one }
 
@@ -151,8 +152,8 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         ? _player.positionStream
         : _player.createPositionStream(
             steps: 1000,
-            minPeriod: const Duration(milliseconds: 100),
-            maxPeriod: const Duration(milliseconds: 150),
+            minPeriod: const Duration(milliseconds: 80),
+            maxPeriod: const Duration(milliseconds: 100),
           );
 
     _positionSub = rawPositionStream.listen(_onRealPosition);
@@ -188,7 +189,24 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       }
     });
 
-    _positionTicker = Timer.periodic(const Duration(milliseconds: 100), (_) {
+    _positionTicker = Timer.periodic(const Duration(milliseconds: 80), (_) {
+      if (kIsWeb && _loadState.value == TrackLoadState.ready) {
+        final webClock = readWebAudioClock();
+        if (webClock != null && webClock.readyState >= 1) {
+          _anchorPosition = webClock.position;
+          _anchorWallClock = DateTime.now();
+          if (!_smoothPositionSubject.isClosed) {
+            _smoothPositionSubject.add(
+              PositionData(
+                position: _switchPosition.value ?? webClock.position,
+                bufferedPosition: _player.bufferedPosition,
+                duration: webClock.duration ?? _currentTotalDuration(),
+              ),
+            );
+          }
+          return;
+        }
+      }
       if (_isClockAdvancing()) {
         _emitSmoothPosition(_interpolatedPosition());
       }
@@ -229,9 +247,16 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   void _onRealPosition(Duration pos) {
+    if (kIsWeb) {
+      final webClock = readWebAudioClock();
+      if (webClock != null && webClock.readyState >= 1) {
+        _updateAnchor(webClock.position);
+        return;
+      }
+    }
     final interpolated = _interpolatedPosition();
     final diffMs = (pos.inMilliseconds - interpolated.inMilliseconds).abs();
-    if (!_player.playing || diffMs >= 400) {
+    if (!_player.playing || diffMs >= 150) {
       _updateAnchor(pos);
     }
   }
@@ -466,9 +491,12 @@ class AppAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     Duration position,
   ) async {
     try {
-      // Chromium needs HLS.js for HLS URLs handed to just_audio's audio element.
-      final url = kIsWeb && audio.isHls
-          ? audio.url.replace(fragment: 'soundwave-hls')
+      // Trên Web gắn fragment để soundwave_hls.js nhận diện chính xác phần tử <audio>
+      // chính (cả MP3 progressive lẫn HLS) phục vụ đọc đồng hồ currentTime thực tế.
+      final url = kIsWeb
+          ? audio.url.replace(
+              fragment: audio.isHls ? 'soundwave-main-hls' : 'soundwave-main',
+            )
           : audio.url;
       final source = audio.isHls && !url.path.toLowerCase().endsWith('.m3u8')
           ? HlsAudioSource(url)

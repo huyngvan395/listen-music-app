@@ -1,20 +1,22 @@
 import '../models/lyric_line.dart';
 
 /// Bộ phân tích lời bài hát chuẩn `.lrc`:
-/// - Quy đổi chính xác mili-giây cho 1, 2, 3 chữ số thập phân.
+/// - Quy đổi chính xác mili-giây cho 1, 2, 3 chữ số thập phân (hỗ trợ cả `.` và `:`).
 /// - Hỗ trợ nhiều mốc thời gian trên cùng một dòng.
-/// - Đọc thẻ `[offset:+/-ms]` để bù trễ đồng bộ.
-/// - Lọc sạch các dòng credit rác (NetEase / Lyricist / Composer).
+/// - Đọc thẻ `[offset:+/-ms]` theo chuẩn LRC quốc tế (`+500` = lời chạy sớm 500ms).
+/// - Lọc sạch các dòng credit rác và thông báo nhạc không lời của NetEase.
 class LrcParser {
   static final RegExp _timeTagRegex = RegExp(
-    r'\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]',
+    r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]',
   );
   static final RegExp _offsetTagRegex = RegExp(
     r'\[offset:\s*([+-]?\d+)\s*\]',
     caseSensitive: false,
   );
   static final RegExp _creditLineRegex = RegExp(
-    r'^(?:作词|作曲|编曲|制作人|和声|混音|母带|录音|出品|发行|lyricist|composer|arranger|producer)\s*[:：]',
+    r'^(?:作词|作曲|编曲|制作人|和声|混音|母带|录音|出品|发行|演唱|词|曲|'
+    r'lyricist|composer|arranger|producer|synced\s+by|lrc\s+by|ti|ar|al|by)\s*[:：]|'
+    r'纯音乐[，,\s]*请欣赏',
     caseSensitive: false,
   );
 

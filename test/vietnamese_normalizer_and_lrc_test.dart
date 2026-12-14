@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:listen_music_app/core/audio/web_audio_clock.dart';
 import 'package:listen_music_app/core/utils/lrc_parser.dart';
 import 'package:listen_music_app/core/utils/vietnamese_normalizer.dart';
 
@@ -87,7 +88,29 @@ void main() {
         );
         expect(noOffset[0].timestamp.inMilliseconds, 83450);
         expect(noOffset[1].timestamp.inMilliseconds, 83500);
+
+        // Hỗ trợ định dạng dấu hai chấm [mm:ss:xx] và lọc bỏ thông báo thuần nhạc NetEase
+        final colonAndInstrumental = LrcParser.parse(
+          '[00:00.00]纯音乐，请欣赏\n[01:23:45]Dòng dùng dấu hai chấm',
+        );
+        expect(colonAndInstrumental.length, 1);
+        expect(colonAndInstrumental.single.timestamp.inMilliseconds, 83450);
+        expect(colonAndInstrumental.single.text, 'Dòng dùng dấu hai chấm');
       },
     );
+  });
+
+  group('WebAudioClockSnapshot', () {
+    test('parses real-time browser HTMLAudioElement clock snapshot', () {
+      final snap = WebAudioClockSnapshot.parse('12345|215000|0|0|4|1.25');
+      expect(snap, isNotNull);
+      expect(snap!.position, const Duration(milliseconds: 12345));
+      expect(snap.duration, const Duration(milliseconds: 215000));
+      expect(snap.paused, isFalse);
+      expect(snap.waiting, isFalse);
+      expect(snap.readyState, 4);
+      expect(snap.playbackRate, 1.25);
+      expect(WebAudioClockSnapshot.parse(null), isNull);
+    });
   });
 }

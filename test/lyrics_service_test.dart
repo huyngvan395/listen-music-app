@@ -147,7 +147,7 @@ void main() {
                     {
                       'id': 123,
                       'name': 'Duong Ve',
-                      'duration': 190000,
+                      'duration': 215000,
                       'artists': [
                         {'name': 'An'},
                       ],
@@ -257,6 +257,191 @@ void main() {
         embeddedLrc: null,
       );
       expect(await service.load(jackSong), isNull);
+    },
+  );
+
+  test(
+    'rejects different song with same title by different artist (e.g. Stay - BLACKPINK vs Justin Bieber)',
+    () async {
+      final service = LyricsService(
+        _mockDio((uri) {
+          if (uri.host == 'lrclib.net' && uri.path == '/api/search') {
+            return (
+              200,
+              [
+                {
+                  'trackName': 'Stay',
+                  'artistName': 'The Kid LAROI & Justin Bieber',
+                  'duration': 142,
+                  'syncedLyrics': '[00:05.00]I do the same thing I told you',
+                },
+              ],
+            );
+          }
+          return (404, {});
+        }),
+      );
+      const blackpinkStay = (
+        title: 'Stay - BLACKPINK',
+        artist: 'Kpop Channel',
+        duration: Duration(seconds: 145),
+        embeddedLrc: null,
+      );
+      expect(await service.load(blackpinkStay), isNull);
+    },
+  );
+
+  test(
+    'rejects substring/extra-word song title by same artist (Hồng Nhan vs Hồng Nhan Bạc Phận)',
+    () async {
+      final service = LyricsService(
+        _mockDio((uri) {
+          if (uri.host == 'lrclib.net' && uri.path == '/api/search') {
+            return (
+              200,
+              [
+                {
+                  'trackName': 'Hồng Nhan Bạc Phận',
+                  'artistName': 'Jack',
+                  'duration': 210,
+                  'syncedLyrics': '[00:05.00]Lời của bài hát khác có thêm từ',
+                },
+              ],
+            );
+          }
+          return (404, {});
+        }),
+      );
+      const hongNhan = (
+        title: 'Hồng Nhan - Jack',
+        artist: 'Nhạc Hay',
+        duration: Duration(seconds: 210),
+        embeddedLrc: null,
+      );
+      expect(await service.load(hongNhan), isNull);
+    },
+  );
+
+  test(
+    'never matches artist name as song title via swapped alternate credit',
+    () async {
+      final service = LyricsService(
+        _mockDio((uri) {
+          if (uri.host == 'lrclib.net' && uri.path == '/api/search') {
+            return (
+              200,
+              [
+                {
+                  'trackName': 'Sơn Tùng M-TP',
+                  'artistName': 'DJ Khác',
+                  'duration': 240,
+                  'syncedLyrics': '[00:05.00]Lời bài hát trùng tên ca sĩ',
+                },
+              ],
+            );
+          }
+          return (404, {});
+        }),
+      );
+      const track = (
+        title: 'Sơn Tùng M-TP - Chúng Ta Của Tương Lai',
+        artist: 'Reup',
+        duration: Duration(seconds: 240),
+        embeddedLrc: null,
+      );
+      expect(await service.load(track), isNull);
+    },
+  );
+
+  test(
+    'rejects Chinese NetEase lyrics for an unaccented Vietnamese/Latin track',
+    () async {
+      final service = LyricsService(
+        _mockDio((uri) {
+          if (uri.host == 'music.163.com' && uri.path.contains('search')) {
+            return (
+              200,
+              {
+                'result': {
+                  'songs': [
+                    {
+                      'id': 999,
+                      'name': 'Duong Ve',
+                      'duration': 220000,
+                      'artists': [
+                        {'name': 'An'},
+                      ],
+                    },
+                  ],
+                },
+              },
+            );
+          }
+          if (uri.host == 'music.163.com' && uri.path == '/api/song/lyric') {
+            return (
+              200,
+              {
+                'lrc': {
+                  'lyric': '[00:10.00]这是一首完全不同的中文歌曲歌词\n[00:15.00]不应该显示给越南歌曲',
+                },
+              },
+            );
+          }
+          return (404, {});
+        }),
+      );
+      const unaccentedVn = (
+        title: 'Duong Ve - An',
+        artist: 'SoundCloud',
+        duration: Duration(seconds: 220),
+        embeddedLrc: null,
+      );
+      expect(await service.load(unaccentedVn), isNull);
+    },
+  );
+
+  test(
+    'does not stop early on /api/get when duration differs by >3s and prefers closer-duration synced candidate',
+    () async {
+      final service = LyricsService(
+        _mockDio((uri) {
+          if (uri.host == 'lrclib.net' && uri.path == '/api/get') {
+            return (
+              200,
+              {
+                'trackName': 'Nàng Thơ',
+                'artistName': 'Hoàng Dũng',
+                'duration': 270,
+                'syncedLyrics': '[00:25.00]Bản MV lệch 16 giây',
+              },
+            );
+          }
+          if (uri.host == 'lrclib.net' && uri.path == '/api/search') {
+            return (
+              200,
+              [
+                {
+                  'trackName': 'Nàng Thơ',
+                  'artistName': 'Hoàng Dũng',
+                  'duration': 254,
+                  'syncedLyrics': '[00:10.00]Bản gốc khớp thời lượng chuẩn nhịp',
+                },
+              ],
+            );
+          }
+          return (404, {});
+        }),
+      );
+      const nangTho = (
+        title: 'Nàng Thơ - Hoàng Dũng',
+        artist: 'Hoàng Dũng',
+        duration: Duration(seconds: 254),
+        embeddedLrc: null,
+      );
+      final result = await service.load(nangTho);
+      expect(result, isNotNull);
+      expect(result!.synced.single.text, 'Bản gốc khớp thời lượng chuẩn nhịp');
+      expect(result.candidates.length, 2);
     },
   );
 }

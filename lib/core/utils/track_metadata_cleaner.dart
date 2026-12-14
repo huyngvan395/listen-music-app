@@ -8,7 +8,15 @@ class CleanedTrackMeta {
   final TrackCredit primary;
   final TrackCredit? alternate;
 
-  const CleanedTrackMeta(this.primary, [this.alternate]);
+  /// `true` nếu tên nghệ sĩ được tách trực tiếp từ tiêu đề (VD: `"Bài Hát - Ca Sĩ"`),
+  /// `false` nếu chỉ lấy từ tên kênh uploader (có thể là kênh reup).
+  final bool artistFromTitle;
+
+  const CleanedTrackMeta(
+    this.primary, [
+    this.alternate,
+    this.artistFromTitle = false,
+  ]);
 
   String get title => primary.title;
   String get artist => primary.artist;
@@ -17,7 +25,7 @@ class CleanedTrackMeta {
 
 class TrackMetadataCleaner {
   static final _creditSeparator = RegExp(r'\s+-\s+|\s*[–—|]\s*');
-  static final _annotations = RegExp(r'\([^()]*\)|\[[^\[\]]*\]');
+  static final _annotations = RegExp(r'\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】');
   static final _albumOrEp = RegExp(
     r'\b(?:album|ep)\b\s+.*$',
     caseSensitive: false,
@@ -27,14 +35,23 @@ class TrackMetadataCleaner {
     caseSensitive: false,
   );
   static final _noise = RegExp(
-    r'\b(?:official(?:\s+(?:mv|audio|video))?|mv|audio|video|lyrics?(?:\s+video)?|'
-    r'full\s+hd|hd|remix|lo[ -]?fi(?:\s+ver(?:sion)?\.?)?|'
-    r'chill|cover|sped?\s*up|speed\s*up|slowed|reverb|(?:hot\s+)?tik\s*tok|full|'
-    r'20(?:23|24|25|26))\b|\bprod\.',
+    r'\b(?:official(?:\s+(?:music\s+video|mv|audio|video|visualizer|lyric\s+video))?|'
+    r'music\s+video|visualizer|mv|audio|video|lyrics?(?:\s+video)?|'
+    r'vietsub|engsub|karaoke|instrumental|beat|acoustic|live(?:\s+at\s+.*)?|'
+    r'bản\s+(?:gốc|chuẩn|full)|nhạc\s+trẻ|mới\s+nhất|hot\s+trend(?:ing)?|'
+    r'full\s+hd|4k|1080p|hd|remix|lo[ -]?fi(?:\s+ver(?:sion)?\.?)?|'
+    r'chill|cover|sped?\s*up|speed\s*up|slowed|reverb|nightcore|'
+    r'(?:hot\s+)?tik\s*tok|radio\s+edit|extended|full|'
+    r'20(?:20|21|22|23|24|25|26))\b|\bprod\.',
     caseSensitive: false,
   );
   static final _speedOrRemixRegex = RegExp(
-    r'\b(?:remix|lo[ -]?fi|sped?\s*up|speed\s*up|slowed|reverb|nightcore)\b',
+    r'\b(?:remix|lo[ -]?fi|sped?\s*up|speed\s*up|slowed|reverb|nightcore|acoustic|live|cover)\b',
+    caseSensitive: false,
+  );
+  static final _reupUploaderRegex = RegExp(
+    r'\b(?:reup|channel|kênh|nhạc|music|audio|lyrics?|chill|lo[ -]?fi|'
+    r'media|records?|entertainment|studio|playlist|tiktok|trend|vpop|nhac)\b',
     caseSensitive: false,
   );
   static final _production = RegExp(r'\bprod\.\s*.*$', caseSensitive: false);
@@ -55,14 +72,32 @@ class TrackMetadataCleaner {
     r'ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨ'
     r'ÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]',
   );
+  static final _cjkOrHangulRegex = RegExp(
+    r'[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]',
+  );
 
   /// Nhận diện chuỗi có chứa ký tự tiếng Việt có dấu hay không.
   static bool hasVietnameseDiacritics(String text) =>
       _vietnameseDiacriticsRegex.hasMatch(text);
 
-  /// Nhận diện bài hát thuộc dạng remix / speed up / slowed / lofi.
+  /// Nhận diện chuỗi có chứa ký tự tiếng Trung / Nhật / Hàn hay không.
+  static bool hasCjkOrHangul(String text) => _cjkOrHangulRegex.hasMatch(text);
+
+  /// Tỷ lệ ký tự CJK/Hangul trên tổng số ký tự chữ cái trong chuỗi.
+  static double cjkOrHangulRatio(String text) {
+    final letters = RegExp(r'\p{L}', unicode: true).allMatches(text).length;
+    if (letters == 0) return 0.0;
+    final cjk = _cjkOrHangulRegex.allMatches(text).length;
+    return cjk / letters;
+  }
+
+  /// Nhận diện bài hát thuộc dạng remix / speed up / slowed / lofi / cover / live.
   static bool isSpeedOrRemix(String text) =>
       _speedOrRemixRegex.hasMatch(text);
+
+  /// Nhận diện tên uploader giống kênh reup / tổng hợp hơn là tên nghệ sĩ thật.
+  static bool isLikelyReupUploader(String uploader) =>
+      uploader.trim().isEmpty || _reupUploaderRegex.hasMatch(uploader);
 
   static CleanedTrackMeta parseTrackMeta(String rawTitle, String rawUploader) {
     final uploader = cleanText(rawUploader);
@@ -78,16 +113,18 @@ class TrackMetadataCleaner {
         .where((part) => part.isNotEmpty)
         .toList();
     if (parts.isEmpty) {
-      return CleanedTrackMeta((
-        title: rawTitle.trim(),
-        artist: uploader,
-      ));
+      return CleanedTrackMeta(
+        (title: rawTitle.trim(), artist: uploader),
+        null,
+        false,
+      );
     }
     if (parts.length == 1) {
-      return CleanedTrackMeta((
-        title: parts.first,
-        artist: uploader,
-      ));
+      return CleanedTrackMeta(
+        (title: parts.first, artist: uploader),
+        null,
+        false,
+      );
     }
 
     // Xử lý trường hợp có >= 3 phần hoặc tên nghệ sĩ bị lặp ở đầu & cuối tiêu đề
@@ -113,6 +150,7 @@ class TrackMetadataCleaner {
           return CleanedTrackMeta(
             (title: strippedTitle, artist: combinedArtist),
             (title: strippedTitle, artist: last),
+            true,
           );
         }
       }
@@ -134,8 +172,8 @@ class TrackMetadataCleaner {
     final secondCredit = (title: second, artist: first);
     // The separator alone cannot distinguish a title from an artist.
     return _artistScore(first, uploader) > _artistScore(second, uploader)
-        ? CleanedTrackMeta(secondCredit, firstCredit)
-        : CleanedTrackMeta(firstCredit, secondCredit);
+        ? CleanedTrackMeta(secondCredit, firstCredit, true)
+        : CleanedTrackMeta(firstCredit, secondCredit, true);
   }
 
   static String _stripTokenEdge(String source, String token) {

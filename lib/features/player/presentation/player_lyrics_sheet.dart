@@ -369,6 +369,39 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
             ],
           ),
         ),
+        if (lyrics.matchedTitle != null && lyrics.matchedTitle!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.verified_outlined,
+                  size: 14,
+                  color: Colors.white.withValues(alpha: 0.55),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    [
+                      lyrics.matchedTitle!,
+                      if (lyrics.matchedArtist != null &&
+                          lyrics.matchedArtist!.isNotEmpty)
+                        lyrics.matchedArtist!,
+                      lyrics.source,
+                      if (lyrics.duration != null)
+                        formatDuration(lyrics.duration!),
+                    ].join(' • '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (isSpeedOrMismatch && lines.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),

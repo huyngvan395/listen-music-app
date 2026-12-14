@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -42,6 +43,8 @@ class SongLyrics {
   final String? plain;
   final String source;
   final Duration? duration;
+  final String? matchedTitle;
+  final String? matchedArtist;
   final List<LyricsCandidate> candidates;
 
   const SongLyrics({
@@ -49,6 +52,8 @@ class SongLyrics {
     this.plain,
     this.source = 'LRCLIB',
     this.duration,
+    this.matchedTitle,
+    this.matchedArtist,
     this.candidates = const [],
   });
 
@@ -58,6 +63,8 @@ class SongLyrics {
       plain: candidate.plain,
       source: candidate.source,
       duration: candidate.duration,
+      matchedTitle: candidate.trackName,
+      matchedArtist: candidate.artistName,
       candidates: candidates,
     );
   }
@@ -67,8 +74,8 @@ class LyricsService {
   static const _webApiBase = String.fromEnvironment('WEB_API_BASE_URL');
   static const _lrclib = 'lrclib.net';
   static const _netease = 'music.163.com';
-  static const double minTitleScore = 0.72;
-  static const int maxDurationDeltaSeconds = 35;
+  static const double minTitleScore = 0.78;
+  static const int maxDurationDeltaSeconds = 25;
 
   final Dio _dio;
   final _cache = <LyricsRequest, Future<SongLyrics?>>{};
@@ -96,6 +103,8 @@ class LyricsService {
         synced: embedded,
         source: 'Embedded',
         duration: request.duration,
+        matchedTitle: request.title,
+        matchedArtist: request.artist,
         candidates: [candidate],
       );
     }
@@ -114,10 +123,13 @@ class LyricsService {
     final requireVietnameseLyrics = TrackMetadataCleaner.hasVietnameseDiacritics(
       meta.title,
     );
+    final expectLatinScript = !TrackMetadataCleaner.hasCjkOrHangul(
+      request.title,
+    );
 
     final validCandidates = <LyricsCandidate>[];
 
-    // 1. LRCLIB /api/get
+    // 1. LRCLIB /api/get (chỉ trả sớm nếu khớp sát thời lượng <= 3s để tránh bản lệch nhịp)
     for (final credit in meta.credits) {
       if (credit.artist.isEmpty) continue;
       final response = await _get(
@@ -134,22 +146,29 @@ class LyricsService {
         seconds: seconds,
         allowDurationMismatch: allowDurationMismatch,
         requireVietnameseLyrics: requireVietnameseLyrics,
+        expectLatinScript: expectLatinScript,
         fallbackTitle: credit.title,
         fallbackArtist: credit.artist,
       );
       if (candidate != null) {
         _addCandidate(validCandidates, candidate);
-        if (candidate.isSynced && candidate.score >= 18) {
+        final delta = candidate.duration != null && seconds != null
+            ? (candidate.duration!.inSeconds - seconds).abs()
+            : null;
+        if (candidate.isSynced && (delta == null || delta <= 3)) {
           return _buildResult(validCandidates);
         }
       }
     }
 
     // 2. LRCLIB /api/search
-    final queries = {
-      for (final credit in meta.credits)
-        if (credit.artist.isNotEmpty) '${credit.title} ${credit.artist}',
-      for (final credit in meta.credits) credit.title,
+    // Không tìm alternate.title đứng một mình để tránh lấy tên ca sĩ làm tên bài hát.
+    final queries = <String>{
+      if (meta.primary.artist.isNotEmpty)
+        '${meta.primary.title} ${meta.primary.artist}',
+      meta.primary.title,
+      if (meta.alternate != null && meta.alternate!.artist.isNotEmpty)
+        '${meta.alternate!.title} ${meta.alternate!.artist}',
     };
     for (final query in queries) {
       final response = await _get(
@@ -163,6 +182,7 @@ class LyricsService {
           seconds: seconds,
           allowDurationMismatch: allowDurationMismatch,
           requireVietnameseLyrics: requireVietnameseLyrics,
+          expectLatinScript: expectLatinScript,
         );
         if (candidate != null) {
           _addCandidate(validCandidates, candidate);
@@ -180,6 +200,7 @@ class LyricsService {
       seconds: seconds,
       allowDurationMismatch: allowDurationMismatch,
       requireVietnameseLyrics: requireVietnameseLyrics,
+      expectLatinScript: expectLatinScript,
     );
     for (final c in neteaseCandidates) {
       _addCandidate(validCandidates, c);
@@ -188,41 +209,57 @@ class LyricsService {
       return _buildResult(validCandidates);
     }
 
-    // 4. Lyrics.ovh (plain text)
-    for (final credit in meta.credits) {
-      if (credit.artist.isEmpty) continue;
+    // 4. Lyrics.ovh (chỉ dùng cho primary credit, không dùng alternate đảo tên nghệ sĩ)
+    if (meta.primary.artist.isNotEmpty) {
       final url = kIsWeb
           ? _proxy({
               'provider': 'ovh',
-              'artist': credit.artist,
-              'title': credit.title,
+              'artist': meta.primary.artist,
+              'title': meta.primary.title,
             })
           : Uri(
               scheme: 'https',
               host: 'api.lyrics.ovh',
-              pathSegments: ['v1', credit.artist, credit.title],
+              pathSegments: ['v1', meta.primary.artist, meta.primary.title],
             );
       final response = await _get(url);
       final plain = response is Map ? _text(response['lyrics']) : null;
-      if (plain == null) continue;
-      if (requireVietnameseLyrics &&
-          !TrackMetadataCleaner.hasVietnameseDiacritics(plain)) {
-        continue;
+      if (plain != null &&
+          _passesLanguageGuard(
+            plain,
+            requireVietnameseLyrics: requireVietnameseLyrics,
+            expectLatinScript: expectLatinScript,
+          )) {
+        _addCandidate(
+          validCandidates,
+          LyricsCandidate(
+            trackName: meta.primary.title,
+            artistName: meta.primary.artist,
+            source: 'Lyrics.ovh',
+            plain: plain,
+            score: 8.0,
+          ),
+        );
       }
-      _addCandidate(
-        validCandidates,
-        LyricsCandidate(
-          trackName: credit.title,
-          artistName: credit.artist,
-          source: 'Lyrics.ovh',
-          plain: plain,
-          score: 8.0,
-        ),
-      );
-      break;
     }
 
     return _buildResult(validCandidates);
+  }
+
+  bool _passesLanguageGuard(
+    String lyricsBody, {
+    required bool requireVietnameseLyrics,
+    required bool expectLatinScript,
+  }) {
+    if (requireVietnameseLyrics &&
+        !TrackMetadataCleaner.hasVietnameseDiacritics(lyricsBody)) {
+      return false;
+    }
+    if (expectLatinScript &&
+        TrackMetadataCleaner.cjkOrHangulRatio(lyricsBody) > 0.25) {
+      return false;
+    }
+    return true;
   }
 
   LyricsCandidate? _evaluateLrclibRecord(
@@ -231,9 +268,12 @@ class LyricsService {
     required int? seconds,
     required bool allowDurationMismatch,
     required bool requireVietnameseLyrics,
+    required bool expectLatinScript,
     String? fallbackTitle,
     String? fallbackArtist,
   }) {
+    if (record['instrumental'] == true) return null;
+
     final trackName =
         _text(record['trackName'] ?? record['name']) ?? fallbackTitle ?? '';
     final artistName = _text(record['artistName']) ?? fallbackArtist ?? '';
@@ -256,8 +296,11 @@ class LyricsService {
     final lyricsBody = synced.isNotEmpty
         ? synced.map((l) => l.text).join('\n')
         : (plain ?? '');
-    if (requireVietnameseLyrics &&
-        !TrackMetadataCleaner.hasVietnameseDiacritics(lyricsBody)) {
+    if (!_passesLanguageGuard(
+      lyricsBody,
+      requireVietnameseLyrics: requireVietnameseLyrics,
+      expectLatinScript: expectLatinScript,
+    )) {
       return null;
     }
 
@@ -279,6 +322,7 @@ class LyricsService {
     required int? seconds,
     required bool allowDurationMismatch,
     required bool requireVietnameseLyrics,
+    required bool expectLatinScript,
   }) async {
     final requested = <String>{};
     final out = <LyricsCandidate>[];
@@ -336,8 +380,11 @@ class LyricsService {
             : const <LyricLine>[];
         if (synced.isEmpty) continue;
         final body = synced.map((l) => l.text).join('\n');
-        if (requireVietnameseLyrics &&
-            !TrackMetadataCleaner.hasVietnameseDiacritics(body)) {
+        if (!_passesLanguageGuard(
+          body,
+          requireVietnameseLyrics: requireVietnameseLyrics,
+          expectLatinScript: expectLatinScript,
+        )) {
           continue;
         }
         out.add(
@@ -381,7 +428,12 @@ class LyricsService {
         : const [];
   }
 
-  /// Quy tắc chấm điểm & loại bỏ cứng áp dụng cho tất cả nguồn lời bài hát.
+  /// Quy tắc chấm điểm & loại bỏ cứng chống sai lời, áp dụng cho mọi nguồn:
+  /// 1. So khớp tiêu đề ĐỐI XỨNG (không dùng substring/contains dễ dính sai bài).
+  /// 2. Kiểm tra xung đột dấu tiếng Việt (VD: "Mơ" != "Mờ", "Đau" != "Đâu").
+  /// 3. Bắt buộc khớp nghệ sĩ khi dùng `alternate` (tránh nhầm tên ca sĩ thành tên bài)
+  ///    hoặc khi bài có tên ngắn/dễ trùng (1-2 từ như "Stay", "Yêu", "Mơ") và biết ca sĩ.
+  /// 4. Loại bỏ chênh lệch thời lượng quá ngưỡng và ưu tiên mạnh bản lệch <= 3s.
   static double? scoreCandidate({
     required CleanedTrackMeta meta,
     required String candidateTitle,
@@ -390,7 +442,13 @@ class LyricsService {
     int? trackDurationSeconds,
     bool allowDurationMismatch = false,
   }) {
-    final targetTitle = _normalizeTitle(candidateTitle);
+    final cleanedCandidateTitle = TrackMetadataCleaner.cleanText(
+      candidateTitle,
+    );
+    final rawTarget = cleanedCandidateTitle.isEmpty
+        ? candidateTitle
+        : cleanedCandidateTitle;
+    final targetTitle = VietnameseNormalizer.normalize(rawTarget);
     if (targetTitle.isEmpty) return null;
 
     final delta =
@@ -405,41 +463,165 @@ class LyricsService {
     }
 
     double? best;
-    for (final credit in meta.credits) {
-      final expected = _normalizeTitle(credit.title);
+    for (var i = 0; i < meta.credits.length; i++) {
+      final credit = meta.credits[i];
+      final isAlternate = i > 0;
+      final cleanedExpected = TrackMetadataCleaner.cleanText(credit.title);
+      final rawExpected = cleanedExpected.isEmpty
+          ? credit.title
+          : cleanedExpected;
+      final expected = VietnameseNormalizer.normalize(rawExpected);
       if (expected.isEmpty) continue;
 
-      final titleScore = VietnameseNormalizer.matchScore(expected, targetTitle);
-      if (titleScore < minTitleScore) {
+      final titleScore = _symmetricTitleSimilarity(expected, targetTitle);
+      if (titleScore < minTitleScore) continue;
+
+      // Nếu cả hai tiêu đề đều có dấu tiếng Việt thì không cho phép xung đột dấu
+      if (TrackMetadataCleaner.hasVietnameseDiacritics(rawExpected) &&
+          TrackMetadataCleaner.hasVietnameseDiacritics(rawTarget)) {
+        final diacriticSim = _symmetricTitleSimilarity(
+          _normalizeKeepDiacritics(rawExpected),
+          _normalizeKeepDiacritics(rawTarget),
+        );
+        if (diacriticSim < 0.80) continue;
+      }
+
+      final artistScore = _artistSimilarity(credit.artist, candidateArtist);
+
+      // Khi thử credit đảo chiều (alternate), BẮT BUỘC nghệ sĩ phải khớp thật sự
+      // để tránh nhận nhầm tên ca sĩ ("Jack", "Sơn Tùng") làm tên bài hát.
+      if (isAlternate && artistScore < 0.65) continue;
+
+      final expectedWords = expected.split(' ').where((w) => w.isNotEmpty).length;
+      final reliableArtist =
+          (meta.artistFromTitle ||
+              !TrackMetadataCleaner.isLikelyReupUploader(credit.artist)) &&
+          credit.artist.trim().isNotEmpty;
+
+      // Với bài có tên ngắn (1-2 từ như "Stay", "Yêu", "Mơ", "Hồng Nhan") và biết ca sĩ:
+      // bắt buộc khớp ca sĩ để tránh lấy bài cùng tên của ca sĩ khác!
+      if (reliableArtist && expectedWords <= 2 && artistScore < 0.55) {
         continue;
       }
 
-      final artistScore = VietnameseNormalizer.matchScore(
-        credit.artist,
-        candidateArtist,
-      );
+      // Với bài dài hơn mà biết rõ ca sĩ trong tiêu đề nhưng ca sĩ hoàn toàn khác
+      // và thời lượng cũng không sát -> loại bỏ.
+      if (meta.artistFromTitle &&
+          reliableArtist &&
+          artistScore < 0.35 &&
+          (delta == null || delta > 8)) {
+        continue;
+      }
+
       final exact = expected == targetTitle;
-      if (!exact &&
-          ((expected.length - targetTitle.length).abs() >
-                  expected.length * 0.25 &&
-              artistScore < 0.5 ||
-              (expected.length - targetTitle.length).abs() >
-                      expected.length * 0.35 &&
-                  titleScore < 0.85)) {
-        continue;
-      }
-
       final durationBonus = switch (delta) {
         null => 0.0,
-        <= 3.0 => 6.0,
-        <= 8.0 => 3.5,
+        <= 3.0 => 8.0,
+        <= 8.0 => 4.5,
         _ => 3 / (1 + delta / 12),
       };
       final score =
-          (exact ? 12.0 : titleScore * 8.0) + artistScore * 4 + durationBonus;
+          (exact ? 12.0 : titleScore * 8.0) +
+          artistScore * 6.0 +
+          durationBonus;
       if (best == null || score > best) best = score;
     }
     return best;
+  }
+
+  /// So khớp tiêu đề đối xứng: kết hợp Token F1 và độ tương đồng ký tự Levenshtein
+  /// để các tiêu đề thừa từ (VD: "Đường Về" vs "Đường Về Nhà") bị phạt nặng.
+  static double _symmetricTitleSimilarity(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return 0.0;
+    if (a == b) return 1.0;
+
+    final tokensA = a.split(' ').where((w) => w.isNotEmpty).toList();
+    final tokensB = b.split(' ').where((w) => w.isNotEmpty).toList();
+    if (tokensA.isEmpty || tokensB.isEmpty) return 0.0;
+
+    var matched = 0;
+    final usedB = <int>{};
+    for (final ta in tokensA) {
+      for (var j = 0; j < tokensB.length; j++) {
+        if (usedB.contains(j)) continue;
+        final tb = tokensB[j];
+        if (ta == tb ||
+            (ta.length >= 4 &&
+                tb.length >= 4 &&
+                _levenshtein(ta, tb) <= 1)) {
+          usedB.add(j);
+          matched++;
+          break;
+        }
+      }
+    }
+    if (matched == 0) return 0.0;
+
+    final tokenF1 = (2.0 * matched) / (tokensA.length + tokensB.length);
+    final maxLen = max(a.length, b.length);
+    final charSim = 1.0 - (_levenshtein(a, b) / maxLen);
+    return min(tokenF1, charSim) * 0.65 + max(tokenF1, charSim) * 0.35;
+  }
+
+  /// So khớp nghệ sĩ hỗ trợ nhiều nghệ sĩ/nghệ danh (VD: "JACK - J97" khớp "J97",
+  /// "Hà Nhi x Khắc Việt" khớp "Hà Nhi").
+  static double _artistSimilarity(String expectedArtist, String candidateArtist) {
+    final normExp = VietnameseNormalizer.normalize(expectedArtist);
+    final normCand = VietnameseNormalizer.normalize(candidateArtist);
+    if (normExp.isEmpty || normCand.isEmpty) return 0.0;
+    if (normExp == normCand) return 1.0;
+
+    final splitPattern = RegExp(r'\s*(?:,|&|/|x|-|\bft\.?\b|\bfeat\.?\b)\s*', caseSensitive: false);
+    final expParts = expectedArtist
+        .split(splitPattern)
+        .map(VietnameseNormalizer.normalize)
+        .where((s) => s.length >= 2)
+        .toList();
+    final candParts = candidateArtist
+        .split(splitPattern)
+        .map(VietnameseNormalizer.normalize)
+        .where((s) => s.length >= 2)
+        .toList();
+
+    var best = _symmetricTitleSimilarity(normExp, normCand);
+    for (final ep in expParts) {
+      for (final cp in candParts) {
+        if (ep == cp) return 1.0;
+        final sim = _symmetricTitleSimilarity(ep, cp);
+        if (sim > best) best = sim;
+      }
+    }
+    return best;
+  }
+
+  static String _normalizeKeepDiacritics(String input) => input
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}\s]', unicode: true), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  static int _levenshtein(String a, String b) {
+    final m = a.length;
+    final n = b.length;
+    if (m == 0) return n;
+    if (n == 0) return m;
+
+    var prev = List<int>.generate(n + 1, (j) => j);
+    var curr = List<int>.filled(n + 1, 0);
+    for (var i = 1; i <= m; i++) {
+      curr[0] = i;
+      for (var j = 1; j <= n; j++) {
+        final cost = a[i - 1] == b[j - 1] ? 0 : 1;
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = min(min(del, ins), sub);
+      }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[n];
   }
 
   void _addCandidate(List<LyricsCandidate> list, LyricsCandidate candidate) {
@@ -465,6 +647,8 @@ class LyricsService {
       plain: primary.plain,
       source: primary.source,
       duration: primary.duration,
+      matchedTitle: primary.trackName,
+      matchedArtist: primary.artistName,
       candidates: top5,
     );
   }
