@@ -444,4 +444,42 @@ void main() {
       expect(result.candidates.length, 2);
     },
   );
+
+  test('ignores wrong lengths declared for the same lyrics', () async {
+    Map<String, Object> record(num duration) => {
+      'trackName': 'Người Dưng',
+      'artistName': 'Jack - J97',
+      'duration': duration,
+      'syncedLyrics':
+          '[00:32.373]{agent:v1}Áo em tôi nửa mặc\n'
+          '[03:32.090]<03:32.09>Chờ <03:32.50>cho nắng qua rèm',
+    };
+    final service = LyricsService(
+      _mockDio(
+        (uri) => uri.path == '/api/search'
+            ? (200, [record(120), record(167), record(219), record(219.4)])
+            : (404, {}),
+      ),
+    );
+    Future<SongLyrics> load(String title, int seconds) async =>
+        (await service.load((
+          title: title,
+          artist: 'Sypher Nvc',
+          duration: Duration(seconds: seconds),
+          waveformUrl: null,
+        )))!;
+
+    final remix = await load('Người Dưng Remix - J97 / Jack', 167);
+    expect(remix.duration!.inSeconds, 219);
+    expect(remix.candidates, hasLength(1));
+    expect(remix.timing, LyricsTiming.unverified);
+    expect(remix.synced.map((line) => line.text), [
+      'Áo em tôi nửa mặc',
+      'Chờ cho nắng qua rèm',
+    ]);
+
+    // Chỉ bản khai 2:00 qua được bộ lọc, nhưng lời của nó kéo dài tới 3:32.
+    final short = await load('Người Dưng - Jack', 120);
+    expect(short.timing, LyricsTiming.unverified);
+  });
 }

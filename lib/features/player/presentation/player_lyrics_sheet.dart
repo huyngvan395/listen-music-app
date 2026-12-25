@@ -110,7 +110,6 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
   );
   String? _manualTitle;
   LyricsCandidate? _selectedCandidate;
-  bool? _followMusic;
   late Track _lookup = widget.track;
   bool _showManualEdit = false;
 
@@ -162,7 +161,6 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
     ref.invalidate(lyricsProvider(request));
     setState(() {
       _selectedCandidate = null;
-      _followMusic = null;
       _showManualEdit = false;
       if (manual != _manualTitle) {
         _manualTitle = manual;
@@ -238,8 +236,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
   Widget _buildLyrics(SongLyrics lyrics) {
     final lines = lyrics.synced;
     final unverified = lyrics.timing == LyricsTiming.unverified;
-    final followMusic = _followMusic ?? !unverified;
-    final hasSynced = lines.isNotEmpty && followMusic;
+    final hasSynced = lines.isNotEmpty && !unverified;
 
     final seek = widget.seek;
     final userOffset = _userOffset;
@@ -436,18 +433,8 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      followMusic
-                          ? 'Nhịp lời có thể lệch vì khác bản thu'
-                          : 'Lời thuộc bản thu khác nên không chạy theo nhạc',
+                      'Bản nhạc này khác bản thu gốc nên lời không chạy theo nhạc',
                       style: const TextStyle(fontSize: 12, color: Colors.white70),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () =>
-                        setState(() => _followMusic = !followMusic),
-                    child: Text(
-                      followMusic ? 'Lời tĩnh' : 'Vẫn chạy',
-                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 ],
@@ -542,7 +529,6 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
               onTap: () {
                 setState(() {
                   _selectedCandidate = c;
-                  _followMusic = null;
                 });
                 Navigator.pop(ctx);
               },

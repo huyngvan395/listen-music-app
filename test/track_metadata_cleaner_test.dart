@@ -32,6 +32,14 @@ void main() {
     expect(result.artist, 'An');
   });
 
+  test('does not read an "Original" tag as part of the artist', () {
+    final result = TrackMetadataCleaner.parseTrackMeta(
+      'LẠ LÙNG - Vũ. (Original)',
+      'Vũ.',
+    );
+    expect(result.primary, (title: 'LẠ LÙNG', artist: 'Vũ'));
+  });
+
   test('still removes featured artist tags from recording lookups', () {
     final result = TrackMetadataCleaner.parseTrackMeta(
       'Đường Về (feat. Bình)',

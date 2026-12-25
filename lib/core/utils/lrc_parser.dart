@@ -13,6 +13,12 @@ class LrcParser {
     r'\[offset:\s*([+-]?\d+)\s*\]',
     caseSensitive: false,
   );
+  /// Thẻ của định dạng LRC mở rộng: `{agent:v1}` (người hát) và `<00:32.51>`
+  /// (mốc từng chữ).
+  static final RegExp _inlineTagRegex = RegExp(
+    r'\{[a-z]+(?::[^{}]*)?\}|<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>',
+    caseSensitive: false,
+  );
   static final RegExp _creditLineRegex = RegExp(
     r'^(?:作词|作曲|编曲|制作人|和声|混音|母带|录音|出品|发行|演唱|词|曲|'
     r'lyricist|composer|arranger|producer|synced\s+by|lrc\s+by|ti|ar|al|by)\s*[:：]|'
@@ -36,7 +42,11 @@ class LrcParser {
       final matches = _timeTagRegex.allMatches(rawLine).toList();
       if (matches.isEmpty) continue;
 
-      final text = rawLine.replaceAll(_timeTagRegex, '').trim();
+      final text = rawLine
+          .replaceAll(_timeTagRegex, '')
+          .replaceAll(_inlineTagRegex, '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
       if (text.isEmpty || _creditLineRegex.hasMatch(text)) continue;
 
       for (final match in matches) {

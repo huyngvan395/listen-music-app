@@ -170,7 +170,10 @@ class LyricsService {
       );
       if (candidate != null) {
         _addCandidate(validCandidates, candidate);
-        if (_isWithin(candidate, request, _sameRecording)) {
+        // Với remix, thời lượng trùng có thể do người đăng lời khai theo tệp của họ,
+        // nên cần xem thêm các bản khác.
+        if (!TrackMetadataCleaner.isSpeedOrRemix(request.title) &&
+            _isWithin(candidate, request, _sameRecording)) {
           return _finish(validCandidates, request);
         }
       }
@@ -281,15 +284,16 @@ class LyricsService {
 
   /// Khớp nhịp các bản lời với bản đang phát rồi xếp bản đáng tin nhất lên đầu.
   Future<SongLyrics?> _finish(
-    List<LyricsCandidate> candidates,
+    List<LyricsCandidate> found,
     LyricsRequest request,
   ) async {
+    final candidates = _correctDurations(found, request);
     candidates.sort((a, b) => b.score.compareTo(a.score));
     final synced = candidates.where((c) => c.isSynced).toList();
     final sameRecording = synced.any(
       (c) => _isWithin(c, request, _sameRecording),
     );
-    final found = sameRecording || synced.isEmpty
+    final match = sameRecording || synced.isEmpty
         ? null
         : await _aligner?.align(
             title: request.title,
@@ -307,13 +311,13 @@ class LyricsService {
     final timed = <LyricsCandidate>[];
     for (final candidate in candidates) {
       final duration = candidate.duration;
-      if (found != null &&
+      if (match != null &&
           candidate.isSynced &&
           duration != null &&
-          (duration - found.duration).abs() <= const Duration(seconds: 1)) {
+          (duration - match.duration).abs() <= const Duration(seconds: 1)) {
         final lines = _retime(
           candidate.synced,
-          found.alignment,
+          match.alignment,
           request.duration!,
         );
         if (lines.isNotEmpty) {
@@ -328,7 +332,9 @@ class LyricsService {
         continue;
       }
       timed.add(
-        !candidate.isSynced || delta == null || delta <= closeEnough
+        !candidate.isSynced ||
+                candidate.timing != LyricsTiming.unverified &&
+                    (delta == null || delta <= closeEnough)
             ? candidate
             : candidate._withTiming(LyricsTiming.unverified),
       );
@@ -345,6 +351,71 @@ class LyricsService {
       return byTiming != 0 ? byTiming : b.score.compareTo(a.score);
     });
     return _buildResult(timed);
+  }
+
+  /// LRCLIB có nhiều bản ghi cùng một bộ mốc thời gian nhưng khai thời lượng khác
+  /// nhau, thậm chí ngắn hơn câu hát cuối. Lấy thời lượng được khai nhiều nhất cho
+  /// cả nhóm và bỏ các bản trùng.
+  static List<LyricsCandidate> _correctDurations(
+    List<LyricsCandidate> candidates,
+    LyricsRequest request,
+  ) {
+    bool sameTimeline(LyricsCandidate a, LyricsCandidate b) {
+      const tolerance = Duration(milliseconds: 500);
+      return (a.synced.first.timestamp - b.synced.first.timestamp).abs() <=
+              tolerance &&
+          (a.synced.last.timestamp - b.synced.last.timestamp).abs() <=
+              tolerance;
+    }
+
+    final target = TrackMetadataCleaner.isSpeedOrRemix(request.title)
+        ? Duration.zero
+        : request.duration ?? Duration.zero;
+    final synced = candidates.where((c) => c.isSynced).toList();
+    final seen = <(String, int, Duration?)>{};
+    final out = <LyricsCandidate>[];
+    for (final candidate in candidates) {
+      if (!candidate.isSynced || candidate.duration == null) {
+        out.add(candidate);
+        continue;
+      }
+      final durations = synced
+          .where((other) => sameTimeline(candidate, other))
+          .where((other) {
+            final duration = other.duration;
+            return duration != null && duration >= other.synced.last.timestamp;
+          })
+          .map((other) => other.duration!)
+          .toList();
+      int votes(Duration duration) => durations
+          .where((d) => (d - duration).abs() <= const Duration(seconds: 1))
+          .length;
+      durations.sort((a, b) {
+        final byVotes = votes(b).compareTo(votes(a));
+        return byVotes != 0
+            ? byVotes
+            : (a - target).abs().compareTo((b - target).abs());
+      });
+      final duration = durations.firstOrNull;
+      if (!seen.add((candidate.source, candidate.synced.length, duration))) {
+        continue;
+      }
+      out.add(
+        LyricsCandidate(
+          trackName: candidate.trackName,
+          artistName: candidate.artistName,
+          duration: duration,
+          source: candidate.source,
+          synced: candidate.synced,
+          plain: candidate.plain,
+          score: candidate.score,
+          timing: duration == null
+              ? LyricsTiming.unverified
+              : candidate.timing,
+        ),
+      );
+    }
+    return out;
   }
 
   /// Chuyển mốc lời sang thời gian của bản đang phát và bỏ các câu nằm ngoài bài.

@@ -81,6 +81,7 @@ LRC timestamps are only valid for the recording they were written for, and uploa
 - References include official preview-only tracks: they cannot be played, but their waveform covers the whole song. That is why `searchRecordings` does not apply the filters of `searchTracks`.
 - Covers, remixes and other altered versions are excluded as references unless the lyrics carry the same tags, because one of matching length by chance gives a confident but wrong offset.
 - The score thresholds were measured on real tracks: different songs reach at most about 0.23 at equal tempo and 0.31 in the tempo search. The best position must also clearly beat the runner-up, since loop-based songs fit in several places.
+- LRCLIB durations can be wrong: the same timestamps are uploaded with different lengths, some shorter than the last line. `_correctDurations` takes the length most entries agree on.
 - `LyricsTiming.unverified` means no evidence of sync was found. The UI then shows static text instead of following the music.
 
 For mashups and long mixes, the lyrics view shows a tracklist instead. `currentTrackMixProvider` builds it from timestamps in the description, then from SoundCloud comments, then by estimating from the title.

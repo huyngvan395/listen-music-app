@@ -39,7 +39,7 @@ class TrackMetadataCleaner {
     r'music\s+video|visualizer|mv|audio|video|lyrics?(?:\s+video)?|'
     r'vietsub|engsub|karaoke|instrumental|beat|acoustic|live(?:\s+at\s+.*)?|'
     r'bản\s+(?:gốc|chuẩn|full)|nhạc\s+trẻ|mới\s+nhất|hot\s+trend(?:ing)?|'
-    r'full\s+hd|4k|1080p|hd|remix|lo[ -]?fi(?:\s+ver(?:sion)?\.?)?|'
+    r'original(?:\s+(?:mix|version|song))?|full\s+hd|4k|1080p|hd|remix|lo[ -]?fi(?:\s+ver(?:sion)?\.?)?|'
     r'chill|cover|sped?\s*up|speed\s*up|slowed|reverb|nightcore|'
     r'(?:hot\s+)?tik\s*tok|radio\s+edit|extended|full|'
     r'20(?:20|21|22|23|24|25|26))\b|\bprod\.',

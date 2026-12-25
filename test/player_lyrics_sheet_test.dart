@@ -202,10 +202,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Câu một\nCâu hai'), findsOneWidget);
     expect(find.text('+0.5s'), findsNothing);
-
-    await tester.tap(find.text('Vẫn chạy'));
-    await tester.pumpAndSettle();
-    expect(find.text('Câu một'), findsOneWidget);
-    expect(find.text('+0.5s'), findsOneWidget);
   });
 }
