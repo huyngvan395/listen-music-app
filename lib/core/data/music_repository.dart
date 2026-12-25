@@ -46,6 +46,10 @@ class MusicRepository {
   Future<List<String>> fetchSoundCloudComments(String trackId) =>
       _remote.soundCloud.fetchComments(trackId);
 
+  /// Các bản thu trên SoundCloud, dùng làm bản đối chiếu khi khớp nhịp lời.
+  Future<List<Recording>> findRecordings(String query) =>
+      _remote.soundCloud.searchRecordings(query);
+
   static const _favKey = 'soundwave_favorites_v1';
   static const _playlistsKey = 'soundwave_user_playlists_v1';
   static const _historyKey = 'soundwave_search_history_v1';

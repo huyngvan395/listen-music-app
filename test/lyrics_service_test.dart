@@ -6,7 +6,7 @@ const LyricsRequest _song = (
   title: '🎧 Đường Về (Official MV) [Lyrics] | TikTok 2025',
   artist: 'Kênh Reup',
   duration: Duration(seconds: 225),
-  embeddedLrc: null,
+  waveformUrl: null,
 );
 
 Dio _mockDio((int, Object) Function(Uri) reply) {
@@ -62,7 +62,7 @@ void main() {
         title: 'Thiên Thần - Hà Nhi x Khắc Việt (Audio)',
         artist: 'Kênh Reup',
         duration: Duration(seconds: 225),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       final results = await Future.wait([
         service.load(request),
@@ -254,7 +254,7 @@ void main() {
         title: 'JACK - J97 NGƯỜI DƯNG Album TAM THÁI TỬ - Track No.2 - J97',
         artist: 'Đăng Quý',
         duration: Duration(seconds: 215),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       expect(await service.load(jackSong), isNull);
     },
@@ -285,7 +285,7 @@ void main() {
         title: 'Stay - BLACKPINK',
         artist: 'Kpop Channel',
         duration: Duration(seconds: 145),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       expect(await service.load(blackpinkStay), isNull);
     },
@@ -316,7 +316,7 @@ void main() {
         title: 'Hồng Nhan - Jack',
         artist: 'Nhạc Hay',
         duration: Duration(seconds: 210),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       expect(await service.load(hongNhan), isNull);
     },
@@ -347,7 +347,7 @@ void main() {
         title: 'Sơn Tùng M-TP - Chúng Ta Của Tương Lai',
         artist: 'Reup',
         duration: Duration(seconds: 240),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       expect(await service.load(track), isNull);
     },
@@ -394,7 +394,7 @@ void main() {
         title: 'Duong Ve - An',
         artist: 'SoundCloud',
         duration: Duration(seconds: 220),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       expect(await service.load(unaccentedVn), isNull);
     },
@@ -436,7 +436,7 @@ void main() {
         title: 'Nàng Thơ - Hoàng Dũng',
         artist: 'Hoàng Dũng',
         duration: Duration(seconds: 254),
-        embeddedLrc: null,
+        waveformUrl: null,
       );
       final result = await service.load(nangTho);
       expect(result, isNotNull);

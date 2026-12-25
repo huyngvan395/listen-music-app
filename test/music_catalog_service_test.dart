@@ -221,6 +221,29 @@ void main() {
     );
   });
 
+  test('recordings include official previews with their full length', () async {
+    SharedPreferences.setMockInitialValues({'soundcloud_client_id': 'a' * 32});
+    final dio = _mockDio(
+      (_) => _json({
+        'collection': [
+          _scTrack(3, duration: 30000, policy: 'SNIP')
+            ..['full_duration'] = 254500
+            ..['waveform_url'] = 'https://wave.sndcdn.com/abc_m.png',
+          _scTrack(4)..['waveform_url'] = 'https://evil.example/abc_m.json',
+        ],
+      }),
+    );
+    final recordings = await SoundCloudService(
+      dio,
+      await SharedPreferences.getInstance(),
+    ).searchRecordings('Nàng Thơ');
+    expect(recordings.single.duration, const Duration(milliseconds: 254500));
+    expect(
+      recordings.single.waveformUrl,
+      'https://wave.sndcdn.com/abc_m.json',
+    );
+  });
+
   group('AudiusService', () {
     test(
       'discovers a node, excludes gated tracks and builds full URLs',

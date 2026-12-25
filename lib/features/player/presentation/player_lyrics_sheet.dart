@@ -110,7 +110,8 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
   );
   String? _manualTitle;
   LyricsCandidate? _selectedCandidate;
-  bool _forceStaticMode = false;
+  bool? _followMusic;
+  late Track _lookup = widget.track;
   bool _showManualEdit = false;
 
   Duration get _userOffset => _sessionOffsets[widget.track.id] ?? Duration.zero;
@@ -128,16 +129,29 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
   }
 
   @override
+  void didUpdateWidget(covariant _LyricsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Trình phát chỉnh lại thời lượng vài mili-giây khi tải xong; không tìm lại lời
+    // chỉ vì thay đổi đó.
+    final track = widget.track;
+    if (track.waveformUrl != _lookup.waveformUrl ||
+        (track.duration - _lookup.duration).abs() >
+            const Duration(seconds: 1)) {
+      _lookup = track;
+    }
+  }
+
+  @override
   void dispose() {
     _titleController.dispose();
     super.dispose();
   }
 
   LyricsRequest _request([String? manual]) => (
-    title: manual ?? widget.track.title,
-    artist: widget.track.artist,
-    duration: widget.track.duration,
-    embeddedLrc: manual == null ? widget.track.lrcLyrics : null,
+    title: manual ?? _lookup.title,
+    artist: _lookup.artist,
+    duration: _lookup.duration,
+    waveformUrl: _lookup.waveformUrl,
   );
 
   void _retry(String value) {
@@ -148,6 +162,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
     ref.invalidate(lyricsProvider(request));
     setState(() {
       _selectedCandidate = null;
+      _followMusic = null;
       _showManualEdit = false;
       if (manual != _manualTitle) {
         _manualTitle = manual;
@@ -222,14 +237,9 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
 
   Widget _buildLyrics(SongLyrics lyrics) {
     final lines = lyrics.synced;
-    final hasSynced = lines.isNotEmpty && !_forceStaticMode;
-    final isSpeedOrMismatch =
-        TrackMetadataCleaner.isSpeedOrRemix(widget.track.title) ||
-        (lyrics.duration != null &&
-            widget.track.duration > Duration.zero &&
-            (lyrics.duration!.inSeconds - widget.track.duration.inSeconds)
-                    .abs() >
-                12);
+    final unverified = lyrics.timing == LyricsTiming.unverified;
+    final followMusic = _followMusic ?? !unverified;
+    final hasSynced = lines.isNotEmpty && followMusic;
 
     final seek = widget.seek;
     final userOffset = _userOffset;
@@ -259,7 +269,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
             spacing: 6,
             runSpacing: 6,
             children: [
-              if (lines.isNotEmpty)
+              if (hasSynced)
                 Container(
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.08),
@@ -390,6 +400,8 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                       lyrics.source,
                       if (lyrics.duration != null)
                         formatDuration(lyrics.duration!),
+                      if (lyrics.timing == LyricsTiming.aligned)
+                        'Tự khớp nhịp',
                     ].join(' • '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -402,7 +414,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
               ],
             ),
           ),
-        if (isSpeedOrMismatch && lines.isNotEmpty)
+        if (unverified && lines.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Container(
@@ -422,17 +434,19 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                     color: Colors.amber,
                   ),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Nhịp có thể lệch so với bản gốc — dùng -0.5s / +0.5s để cân chỉnh',
-                      style: TextStyle(fontSize: 12, color: Colors.white70),
+                      followMusic
+                          ? 'Nhịp lời có thể lệch vì khác bản thu'
+                          : 'Lời thuộc bản thu khác nên không chạy theo nhạc',
+                      style: const TextStyle(fontSize: 12, color: Colors.white70),
                     ),
                   ),
                   TextButton(
                     onPressed: () =>
-                        setState(() => _forceStaticMode = !_forceStaticMode),
+                        setState(() => _followMusic = !followMusic),
                     child: Text(
-                      _forceStaticMode ? 'Đồng bộ' : 'Lời tĩnh',
+                      followMusic ? 'Lời tĩnh' : 'Vẫn chạy',
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
@@ -456,7 +470,7 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                   ),
                 )
               : _TimedLyrics(
-                  key: ValueKey((_manualTitle, _selectedCandidate?.trackName)),
+                  key: ValueKey((_manualTitle, _selectedCandidate)),
                   lines: lines,
                   activeIndex: active,
                   embeddedDesktop: widget.embeddedDesktop,
@@ -505,6 +519,8 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
                 : null;
             final deltaLabel = deltaSec == null
                 ? ''
+                : c.timing == LyricsTiming.aligned
+                ? ' • Tự khớp nhịp'
                 : deltaSec.abs() <= 3
                 ? ' • Khớp thời lượng'
                 : ' • Lệch ${deltaSec > 0 ? '+$deltaSec' : '$deltaSec'}s';
@@ -517,14 +533,16 @@ class _LyricsPanelState extends ConsumerState<_LyricsPanel> {
               ),
               trailing: Chip(
                 label: Text(
-                  c.isSynced ? 'Đồng bộ' : 'Lời tĩnh',
+                  c.isSynced && c.timing != LyricsTiming.unverified
+                      ? 'Đồng bộ'
+                      : 'Lời tĩnh',
                   style: const TextStyle(fontSize: 11),
                 ),
               ),
               onTap: () {
                 setState(() {
                   _selectedCandidate = c;
-                  _forceStaticMode = false;
+                  _followMusic = null;
                 });
                 Navigator.pop(ctx);
               },

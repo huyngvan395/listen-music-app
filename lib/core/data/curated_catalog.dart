@@ -21,14 +21,6 @@ class CuratedCatalog {
       playCount: 15800000,
       isTrendingVn: true,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.00]Từng phút cứ thế trôi qua thật nhanh
-[00:06.50]Ánh mắt ấy vẫn còn vương trên mi
-[00:11.00]Đừng níu kéo nữa chi thêm sầu bi
-[00:15.50]Chạy ngay đi trước khi mọi điều dần tồi tệ hơn
-[00:21.00]Chạy ngay đi trước khi lòng này chẳng còn bình yên
-[00:26.50]Không còn những giấc mơ êm đềm như ngày xưa
-[00:32.00]Giờ chỉ còn lại đây những vết xước trong tim
-[00:37.50]Bước qua màn đêm tìm lại ánh sáng riêng mình''',
     ),
     Track(
       id: 'vpop_2',
@@ -43,12 +35,6 @@ class CuratedCatalog {
       moods: [MoodType.happy],
       playCount: 14200000,
       isTrendingVn: true,
-      lrcLyrics: '''[00:03.00]Em là ai từ đâu bước đến nơi đây dịu dàng chân phương
-[00:08.50]Em là ai tựa như ánh nắng ban mai ngọt ngào trong sương
-[00:14.00]Ngắm em thật lâu con tim anh yếu mềm
-[00:19.00]Cầm tay anh dựa vai anh kề bên anh nơi này có anh
-[00:25.00]Gió mang câu tình ca ngàn vì sao lấp lánh trên cao
-[00:31.00]Chính em là món quà tuyệt vời nhất của thanh xuân''',
     ),
     Track(
       id: 'vpop_3',
@@ -64,10 +50,6 @@ class CuratedCatalog {
       playCount: 12900000,
       isTrendingVn: true,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.50]Anh vừa cắt đôi nỗi sầu
-[00:07.00]Anh cắt cả bóng hình em mang theo bên mình bấy lâu
-[00:12.50]Nỗi đau đã cạn cơn mưa trong tim cũng đã tạnh rồi
-[00:18.00]Để anh một mình bước tiếp trên con đường vắng''',
     ),
     Track(
       id: 'vpop_4',
@@ -83,10 +65,6 @@ class CuratedCatalog {
       playCount: 19500000,
       isTrendingVn: true,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.00]Tình tình tình tang tang tính tang
-[00:06.00]Gặp nhau từ giây phút đầu tiên
-[00:10.50]Ngỡ như đã quen từ bao kiếp nào
-[00:15.00]Giây phút em gặp anh là em biết em see tình''',
     ),
 
     // ================= US-UK =================
@@ -104,11 +82,6 @@ class CuratedCatalog {
       playCount: 28000000,
       isTrendingGlobal: true,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.00]I been tryna call
-[00:05.50]I been on my own for long enough
-[00:10.00]Maybe you can show me how to love maybe
-[00:15.00]I said ooh I am blinded by the lights
-[00:20.50]No I cannot sleep until I feel your touch''',
     ),
     Track(
       id: 'usuk_2',
@@ -123,10 +96,6 @@ class CuratedCatalog {
       moods: [MoodType.reflective, MoodType.focus],
       playCount: 16400000,
       isTrendingGlobal: true,
-      lrcLyrics: '''[00:03.00]Waiting in a car
-[00:07.50]Waiting for a ride in the dark
-[00:12.00]The night city grows
-[00:16.50]Look and see her eyes they glow''',
     ),
 
     // ================= K-POP =================
@@ -144,10 +113,6 @@ class CuratedCatalog {
       playCount: 22100000,
       isTrendingGlobal: true,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.00]I am super shy super shy
-[00:06.00]But wait a minute while I make you mine make you mine
-[00:11.00]Trembling now you are on my mind all the time
-[00:16.00]I wanna tell you but I am super shy''',
     ),
     Track(
       id: 'kpop_2',
@@ -163,9 +128,6 @@ class CuratedCatalog {
       playCount: 17500000,
       isTrendingGlobal: true,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.00]Baby I am just trying to play it cool
-[00:06.50]But I just cannot hide that I want you
-[00:11.00]This time I want you you you like it is magnetic''',
     ),
 
     // ================= INDIE =================
@@ -182,10 +144,6 @@ class CuratedCatalog {
       moods: [MoodType.reflective, MoodType.sleep],
       playCount: 11200000,
       isTrendingVn: true,
-      lrcLyrics: '''[00:02.50]Kìa màn đêm hiu hắt mang tên em quay về trong ký ức
-[00:08.00]Lại gần anh nghe gió đang thì thầm điều gì
-[00:13.50]Lạ lùng em tới như cơn mưa rào giữa trưa hè oi ả
-[00:19.00]Để rồi em đi chẳng nói một lời chia ly''',
     ),
     Track(
       id: 'indie_2',
@@ -199,10 +157,6 @@ class CuratedCatalog {
       genre: MusicGenre.indie,
       moods: [MoodType.happy, MoodType.reflective],
       playCount: 9800000,
-      lrcLyrics: '''[00:02.00]Ta đã có hẹn với thanh xuân một ngày nắng đẹp
-[00:07.50]Cùng nhau đi qua những tháng năm rực rỡ nhất cuộc đời
-[00:13.00]Dù mai sau có cách xa nhau muôn trùng
-[00:18.50]Vẫn nhớ mãi nụ cười ngày hôm ấy''',
     ),
 
     // ================= BALLAD =================
@@ -218,10 +172,6 @@ class CuratedCatalog {
       genre: MusicGenre.ballad,
       moods: [MoodType.reflective, MoodType.sleep],
       playCount: 13400000,
-      lrcLyrics: '''[00:02.50]Mùa xuân có em như chưa bắt đầu
-[00:08.00]Và cơn gió như khẽ lay hàng mi
-[00:14.00]Tháng tư đôi khi thật mong manh để mình nói ra những câu chân tình
-[00:20.00]Giá như tôi một lần tin em cô gái tôi thương''',
     ),
     Track(
       id: 'ballad_2',
@@ -236,10 +186,6 @@ class CuratedCatalog {
       moods: [MoodType.reflective],
       playCount: 14100000,
       isTrendingVn: true,
-      lrcLyrics: '''[00:02.00]Em ngày em đánh rơi nụ cười vào anh
-[00:07.50]Có nghĩ sau này em sẽ chờ
-[00:13.00]Và vô tư cho đi hết những ngây thơ
-[00:18.50]Anh vẫn gọi em là nàng thơ của riêng anh''',
     ),
 
     // ================= RAP / HIP-HOP =================
@@ -256,9 +202,6 @@ class CuratedCatalog {
       moods: [MoodType.reflective, MoodType.happy],
       playCount: 18600000,
       isTrendingVn: true,
-      lrcLyrics: '''[00:02.00]Mang tiền về cho mẹ đừng mang ưu phiền về cho mẹ
-[00:07.50]Những đứa trẻ rồi sẽ lớn và đi qua những ngày giông bão
-[00:13.00]Chỉ mong sao nụ cười mẹ luôn nở trên môi''',
     ),
     Track(
       id: 'rap_2',
@@ -273,9 +216,6 @@ class CuratedCatalog {
       moods: [MoodType.workout, MoodType.reflective],
       playCount: 15200000,
       isViralSocial: true,
-      lrcLyrics: '''[00:02.00]Đêm nay lại một mình trên con phố quen
-[00:06.50]Ánh đèn vàng hắt hiu qua khung cửa sổ
-[00:11.00]Ngủ một mình hay là nhớ một hình bóng''',
     ),
 
     // ================= EDM =================
@@ -292,9 +232,6 @@ class CuratedCatalog {
       moods: [MoodType.workout, MoodType.focus],
       playCount: 25400000,
       isTrendingGlobal: true,
-      lrcLyrics: '''[00:02.00]You were the shadow to my light
-[00:06.50]Did you feel us another start
-[00:11.00]Where are you now was it all in my fantasy''',
     ),
 
     // ================= LO-FI & FOCUS ZONE =================

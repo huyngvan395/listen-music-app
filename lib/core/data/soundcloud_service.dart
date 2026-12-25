@@ -4,6 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track.dart';
 
+/// Bản thu dùng để đối chiếu nhịp, không nhất thiết phát được.
+typedef Recording = ({String title, Duration duration, String waveformUrl});
+
 class SoundCloudService {
   static const _apiHost = 'api-v2.soundcloud.com';
   static const _preferencesKey = 'soundcloud_client_id';
@@ -129,21 +132,7 @@ class SoundCloudService {
     MusicGenre fallbackGenre = MusicGenre.usUk,
     String country = 'GLOBAL',
   }) async {
-    final parameters = {'q': query, 'limit': '$_pageSize', 'offset': '$offset'};
-    final response = kIsWeb
-        ? await _proxy({
-            'action': 'search',
-            ...parameters,
-          }, cancelToken: cancelToken)
-        : await _get(
-            Uri.https(_apiHost, '/search/tracks'),
-            query: parameters,
-            cancelToken: cancelToken,
-          );
-    final body = response.data;
-    if (body is! Map || body['collection'] is! List) {
-      throw const FormatException('Invalid SoundCloud search response');
-    }
+    final body = await _search(query, offset, cancelToken);
     final items = body['collection'] as List;
     final nextUrl = Uri.tryParse(body['next_href']?.toString() ?? '');
     final next = int.tryParse(nextUrl?.queryParameters['offset'] ?? '');
@@ -161,6 +150,49 @@ class SoundCloudService {
         _ => null,
       },
     );
+  }
+
+  /// Tìm bản thu để đối chiếu, gồm cả bản phát hành chính thức chỉ cho nghe thử:
+  /// chúng không phát được nhưng waveform vẫn là của cả bài (`full_duration`).
+  Future<List<Recording>> searchRecordings(String query) async {
+    final body = await _search(query, 0, null);
+    return [
+      for (final item in (body['collection'] as List).whereType<Map>())
+        if ((
+              item['title'],
+              item['full_duration'] ?? item['duration'],
+              _waveformUrl(item['waveform_url']),
+            )
+            case (final String title, final num duration, final String url))
+          (
+            title: title.trim(),
+            duration: Duration(milliseconds: duration.round()),
+            waveformUrl: url,
+          ),
+    ];
+  }
+
+  Future<Map> _search(
+    String query,
+    int offset,
+    CancelToken? cancelToken,
+  ) async {
+    final parameters = {'q': query, 'limit': '$_pageSize', 'offset': '$offset'};
+    final response = kIsWeb
+        ? await _proxy({
+            'action': 'search',
+            ...parameters,
+          }, cancelToken: cancelToken)
+        : await _get(
+            Uri.https(_apiHost, '/search/tracks'),
+            query: parameters,
+            cancelToken: cancelToken,
+          );
+    final body = response.data;
+    if (body is! Map || body['collection'] is! List) {
+      throw const FormatException('Invalid SoundCloud search response');
+    }
+    return body;
   }
 
   Future<Uri> resolveStreamUrl(Uri transcodingUrl) async {
@@ -223,6 +255,16 @@ class SoundCloudService {
       uri.path.startsWith('/media/') &&
       _streamPath.hasMatch(uri.path);
 
+  static String? _waveformUrl(Object? value) {
+    final uri = value is String ? Uri.tryParse(value) : null;
+    if (uri == null || uri.scheme != 'https' || uri.host != 'wave.sndcdn.com') {
+      return null;
+    }
+    return uri
+        .replace(path: uri.path.replaceFirst(RegExp(r'\.png$'), '.json'))
+        .toString();
+  }
+
   Track? _track(Map item, MusicGenre fallbackGenre, String country) {
     final policy = item['policy'];
     final duration = (item['duration'] as num?)?.toInt() ?? 0;
@@ -276,6 +318,7 @@ class SoundCloudService {
       audioUrl: '',
       transcodingUrl: progressive,
       hlsTranscodingUrl: hls,
+      waveformUrl: _waveformUrl(item['waveform_url']),
       duration: Duration(milliseconds: duration),
       description: item['description'] as String?,
       genre: genre,

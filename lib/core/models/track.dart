@@ -64,7 +64,9 @@ class Track {
   final Duration duration;
   final MusicGenre genre;
   final List<MoodType> moods;
-  final String? lrcLyrics;
+
+  /// JSON biên độ của SoundCloud, dùng để tự khớp nhịp lời bài hát.
+  final String? waveformUrl;
   final String? description;
   final int playCount;
   final bool isTrendingVn;
@@ -110,7 +112,7 @@ class Track {
     required this.duration,
     required this.genre,
     this.moods = const [],
-    this.lrcLyrics,
+    this.waveformUrl,
     this.description,
     this.playCount = 0,
     this.isTrendingVn = false,
@@ -133,7 +135,7 @@ class Track {
     Duration? duration,
     MusicGenre? genre,
     List<MoodType>? moods,
-    String? lrcLyrics,
+    String? waveformUrl,
     String? description,
     int? playCount,
     bool? isTrendingVn,
@@ -155,7 +157,7 @@ class Track {
       duration: duration ?? this.duration,
       genre: genre ?? this.genre,
       moods: moods ?? this.moods,
-      lrcLyrics: lrcLyrics ?? this.lrcLyrics,
+      waveformUrl: waveformUrl ?? this.waveformUrl,
       description: description ?? this.description,
       playCount: playCount ?? this.playCount,
       isTrendingVn: isTrendingVn ?? this.isTrendingVn,
@@ -180,7 +182,7 @@ class Track {
       'durationMs': duration.inMilliseconds,
       'genre': genre.name,
       'moods': moods.map((m) => m.name).toList(),
-      'lrcLyrics': lrcLyrics,
+      'waveformUrl': waveformUrl,
       'description': description,
       'playCount': playCount,
       'isTrendingVn': isTrendingVn,
@@ -226,7 +228,7 @@ class Track {
             ),
           )
           .toList(),
-      lrcLyrics: json['lrcLyrics'] as String?,
+      waveformUrl: json['waveformUrl'] as String?,
       description: json['description'] as String?,
       playCount: json['playCount'] as int? ?? 0,
       isTrendingVn: json['isTrendingVn'] as bool? ?? false,

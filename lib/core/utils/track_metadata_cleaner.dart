@@ -49,6 +49,11 @@ class TrackMetadataCleaner {
     r'\b(?:remix|lo[ -]?fi|sped?\s*up|speed\s*up|slowed|reverb|nightcore|acoustic|live|cover)\b',
     caseSensitive: false,
   );
+  static final _versionTagRegex = RegExp(
+    r'\b(?:remix|rmx|mix|mash ?up|lo ?fi|sped|speed|slowed|reverb|nightcore|'
+    r'cover|live|parody|remake|instrumental|karaoke|beat|acoustic|piano|8d|'
+    r'loop(?:ed)?|ver(?:sion)?|edit|extended|best part)\b',
+  );
   static final _reupUploaderRegex = RegExp(
     r'\b(?:reup|channel|kênh|nhạc|music|audio|lyrics?|chill|lo[ -]?fi|'
     r'media|records?|entertainment|studio|playlist|tiktok|trend|vpop|nhac)\b',
@@ -94,6 +99,12 @@ class TrackMetadataCleaner {
   /// Nhận diện bài hát thuộc dạng remix / speed up / slowed / lofi / cover / live.
   static bool isSpeedOrRemix(String text) =>
       _speedOrRemixRegex.hasMatch(text);
+
+  /// Các từ cho biết đây không phải bản thu gốc (remix, cover, live, sped up...).
+  static Set<String> versionTags(String title) => _versionTagRegex
+      .allMatches(VietnameseNormalizer.normalize(title))
+      .map((match) => match[0]!)
+      .toSet();
 
   /// Nhận diện tên uploader giống kênh reup / tổng hợp hơn là tên nghệ sĩ thật.
   static bool isLikelyReupUploader(String uploader) =>

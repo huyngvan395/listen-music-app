@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:listen_music_app/core/audio/app_audio_handler.dart';
 import 'package:listen_music_app/core/audio/player_providers.dart';
 import 'package:listen_music_app/core/data/lyrics_service.dart';
+import 'package:listen_music_app/core/models/lyric_line.dart';
 import 'package:listen_music_app/core/models/track.dart';
 import 'package:listen_music_app/features/player/presentation/player_lyrics_sheet.dart';
 
@@ -160,5 +161,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(requests, ['Tên SoundCloud', 'Tên SoundCloud', 'Tên đã sửa']);
     expect(find.text('Lời đã tìm thấy'), findsOneWidget);
+  });
+
+  testWidgets('lyrics timed for another recording do not follow the music', (
+    tester,
+  ) async {
+    final handler = (await tester.runAsync(() async => _SeekHandler()))!;
+    addTearDown(handler.disposeHandler);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          audioHandlerProvider.overrideWithValue(handler),
+          currentTrackProvider.overrideWith(
+            (ref) => Stream.value(
+              _mix.copyWith(
+                title: 'Đường Về',
+                duration: const Duration(minutes: 4),
+              ),
+            ),
+          ),
+          trackLoadProvider.overrideWith(
+            (ref) => Stream.value(TrackLoadState.ready),
+          ),
+          smoothPositionProvider.overrideWith(
+            (ref) => Stream.value(_at(const Duration(seconds: 6))),
+          ),
+          lyricsProvider.overrideWith(
+            (ref, request) => const SongLyrics(
+              synced: [
+                LyricLine(timestamp: Duration(seconds: 5), text: 'Câu một'),
+                LyricLine(timestamp: Duration(seconds: 9), text: 'Câu hai'),
+              ],
+              timing: LyricsTiming.unverified,
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: Scaffold(body: PlayerLyricsSheet())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Câu một\nCâu hai'), findsOneWidget);
+    expect(find.text('+0.5s'), findsNothing);
+
+    await tester.tap(find.text('Vẫn chạy'));
+    await tester.pumpAndSettle();
+    expect(find.text('Câu một'), findsOneWidget);
+    expect(find.text('+0.5s'), findsOneWidget);
   });
 }

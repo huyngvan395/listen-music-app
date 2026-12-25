@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../data/lyrics_aligner.dart';
 import '../data/lyrics_service.dart';
 import '../data/music_repository.dart';
 import '../models/playlist.dart';
@@ -150,7 +151,14 @@ String? _soundCloudTrackId(Track track) {
 }
 
 final lyricsServiceProvider = Provider<LyricsService>((ref) {
-  return LyricsService(ref.watch(dioProvider));
+  final dio = ref.watch(dioProvider);
+  return LyricsService(
+    dio,
+    aligner: LyricsAligner(
+      dio,
+      (query) => ref.read(musicRepositoryProvider).findRecordings(query),
+    ),
+  );
 });
 
 final lyricsProvider = FutureProvider.autoDispose

@@ -8,13 +8,27 @@ import '../models/lyric_line.dart';
 import '../utils/lrc_parser.dart';
 import '../utils/track_metadata_cleaner.dart';
 import '../utils/vietnamese_normalizer.dart';
+import '../utils/waveform_aligner.dart';
+import 'lyrics_aligner.dart';
 
 typedef LyricsRequest = ({
   String title,
   String artist,
   Duration? duration,
-  String? embeddedLrc,
+  String? waveformUrl,
 });
+
+/// Mức tin cậy của mốc thời gian so với bản đang phát.
+enum LyricsTiming {
+  /// Bản lời có thời lượng khớp với bản đang phát.
+  matched,
+
+  /// Mốc thời gian đã được tự dịch/co giãn theo waveform của bản đang phát.
+  aligned,
+
+  /// Chưa có bằng chứng lời khớp nhịp, không nên tự chạy theo nhạc.
+  unverified,
+}
 
 class LyricsCandidate {
   final String trackName;
@@ -24,6 +38,7 @@ class LyricsCandidate {
   final List<LyricLine> synced;
   final String? plain;
   final double score;
+  final LyricsTiming timing;
 
   const LyricsCandidate({
     required this.trackName,
@@ -33,9 +48,22 @@ class LyricsCandidate {
     this.synced = const [],
     this.plain,
     this.score = 0,
+    this.timing = LyricsTiming.matched,
   });
 
   bool get isSynced => synced.isNotEmpty;
+
+  LyricsCandidate _withTiming(LyricsTiming timing, [List<LyricLine>? lines]) =>
+      LyricsCandidate(
+        trackName: trackName,
+        artistName: artistName,
+        duration: duration,
+        source: source,
+        synced: lines ?? synced,
+        plain: plain,
+        score: score,
+        timing: timing,
+      );
 }
 
 class SongLyrics {
@@ -45,6 +73,7 @@ class SongLyrics {
   final Duration? duration;
   final String? matchedTitle;
   final String? matchedArtist;
+  final LyricsTiming timing;
   final List<LyricsCandidate> candidates;
 
   const SongLyrics({
@@ -54,6 +83,7 @@ class SongLyrics {
     this.duration,
     this.matchedTitle,
     this.matchedArtist,
+    this.timing = LyricsTiming.matched,
     this.candidates = const [],
   });
 
@@ -65,6 +95,7 @@ class SongLyrics {
       duration: candidate.duration,
       matchedTitle: candidate.trackName,
       matchedArtist: candidate.artistName,
+      timing: candidate.timing,
       candidates: candidates,
     );
   }
@@ -77,11 +108,18 @@ class LyricsService {
   static const double minTitleScore = 0.78;
   static const int maxDurationDeltaSeconds = 25;
 
+  /// Trong khoảng này thì coi như cùng một bản thu, không cần đối chiếu waveform.
+  static const _sameRecording = Duration(milliseconds: 600);
+
+  /// Không đối chiếu được nhưng thời lượng đủ gần để vẫn chạy theo nhạc.
+  static const _closeEnough = Duration(seconds: 3);
+
   final Dio _dio;
+  final LyricsAligner? _aligner;
   final _cache = <LyricsRequest, Future<SongLyrics?>>{};
   DateTime? _lrclibRetryAfter;
 
-  LyricsService(this._dio);
+  LyricsService(this._dio, {LyricsAligner? aligner}) : _aligner = aligner;
 
   Future<SongLyrics?> load(LyricsRequest request) =>
       _cache.putIfAbsent(request, () => _load(request));
@@ -89,26 +127,6 @@ class LyricsService {
   void evict(LyricsRequest request) => _cache.remove(request);
 
   Future<SongLyrics?> _load(LyricsRequest request) async {
-    final embedded = LrcParser.parse(request.embeddedLrc);
-    if (embedded.isNotEmpty) {
-      final candidate = LyricsCandidate(
-        trackName: request.title,
-        artistName: request.artist,
-        duration: request.duration,
-        source: 'Embedded',
-        synced: embedded,
-        score: 100,
-      );
-      return SongLyrics(
-        synced: embedded,
-        source: 'Embedded',
-        duration: request.duration,
-        matchedTitle: request.title,
-        matchedArtist: request.artist,
-        candidates: [candidate],
-      );
-    }
-
     final meta = TrackMetadataCleaner.parseTrackMeta(
       request.title,
       request.artist,
@@ -117,9 +135,9 @@ class LyricsService {
 
     final duration = request.duration?.inSeconds ?? 0;
     final seconds = duration > 0 && duration <= 3600 ? duration : null;
-    final allowDurationMismatch = TrackMetadataCleaner.isSpeedOrRemix(
-      request.title,
-    );
+    // Bản lệch thời lượng vẫn có thể dùng được nếu sau đó đối chiếu được waveform.
+    final allowDurationMismatch =
+        _aligner != null || TrackMetadataCleaner.isSpeedOrRemix(request.title);
     final requireVietnameseLyrics = TrackMetadataCleaner.hasVietnameseDiacritics(
       meta.title,
     );
@@ -129,7 +147,7 @@ class LyricsService {
 
     final validCandidates = <LyricsCandidate>[];
 
-    // 1. LRCLIB /api/get (chỉ trả sớm nếu khớp sát thời lượng <= 3s để tránh bản lệch nhịp)
+    // 1. LRCLIB /api/get (chỉ trả sớm nếu đúng bản thu, để không bỏ lỡ bản khớp hơn)
     for (final credit in meta.credits) {
       if (credit.artist.isEmpty) continue;
       final response = await _get(
@@ -152,11 +170,8 @@ class LyricsService {
       );
       if (candidate != null) {
         _addCandidate(validCandidates, candidate);
-        final delta = candidate.duration != null && seconds != null
-            ? (candidate.duration!.inSeconds - seconds).abs()
-            : null;
-        if (candidate.isSynced && (delta == null || delta <= 3)) {
-          return _buildResult(validCandidates);
+        if (_isWithin(candidate, request, _sameRecording)) {
+          return _finish(validCandidates, request);
         }
       }
     }
@@ -188,8 +203,8 @@ class LyricsService {
           _addCandidate(validCandidates, candidate);
         }
       }
-      if (validCandidates.any((c) => c.isSynced)) {
-        return _buildResult(validCandidates);
+      if (validCandidates.any((c) => _isWithin(c, request, _closeEnough))) {
+        return _finish(validCandidates, request);
       }
     }
 
@@ -206,7 +221,7 @@ class LyricsService {
       _addCandidate(validCandidates, c);
     }
     if (validCandidates.any((c) => c.isSynced)) {
-      return _buildResult(validCandidates);
+      return _finish(validCandidates, request);
     }
 
     // 4. Lyrics.ovh (chỉ dùng cho primary credit, không dùng alternate đảo tên nghệ sĩ)
@@ -243,7 +258,117 @@ class LyricsService {
       }
     }
 
-    return _buildResult(validCandidates);
+    return _finish(validCandidates, request);
+  }
+
+  bool _isWithin(
+    LyricsCandidate candidate,
+    LyricsRequest request,
+    Duration limit,
+  ) {
+    if (!candidate.isSynced) return false;
+    final delta = _delta(candidate, request);
+    return delta == null || delta <= limit;
+  }
+
+  Duration? _delta(LyricsCandidate candidate, LyricsRequest request) {
+    final expected = request.duration;
+    final actual = candidate.duration;
+    return expected == null || expected <= Duration.zero || actual == null
+        ? null
+        : (actual - expected).abs();
+  }
+
+  /// Khớp nhịp các bản lời với bản đang phát rồi xếp bản đáng tin nhất lên đầu.
+  Future<SongLyrics?> _finish(
+    List<LyricsCandidate> candidates,
+    LyricsRequest request,
+  ) async {
+    candidates.sort((a, b) => b.score.compareTo(a.score));
+    final synced = candidates.where((c) => c.isSynced).toList();
+    final sameRecording = synced.any(
+      (c) => _isWithin(c, request, _sameRecording),
+    );
+    final found = sameRecording || synced.isEmpty
+        ? null
+        : await _aligner?.align(
+            title: request.title,
+            duration: request.duration ?? Duration.zero,
+            waveformUrl: request.waveformUrl,
+            versions: [
+              for (final c in synced)
+                if (c.duration case final duration?)
+                  (title: c.trackName, artist: c.artistName, duration: duration),
+            ],
+          );
+
+    final altered = TrackMetadataCleaner.isSpeedOrRemix(request.title);
+    final closeEnough = altered ? const Duration(seconds: 1) : _closeEnough;
+    final timed = <LyricsCandidate>[];
+    for (final candidate in candidates) {
+      final duration = candidate.duration;
+      if (found != null &&
+          candidate.isSynced &&
+          duration != null &&
+          (duration - found.duration).abs() <= const Duration(seconds: 1)) {
+        final lines = _retime(
+          candidate.synced,
+          found.alignment,
+          request.duration!,
+        );
+        if (lines.isNotEmpty) {
+          timed.add(candidate._withTiming(LyricsTiming.aligned, lines));
+          continue;
+        }
+      }
+      final delta = _delta(candidate, request);
+      if (!altered &&
+          delta != null &&
+          delta.inSeconds > maxDurationDeltaSeconds) {
+        continue;
+      }
+      timed.add(
+        !candidate.isSynced || delta == null || delta <= closeEnough
+            ? candidate
+            : candidate._withTiming(LyricsTiming.unverified),
+      );
+    }
+
+    int rank(LyricsCandidate c) => switch (c.timing) {
+      _ when !c.isSynced => 2,
+      LyricsTiming.aligned => 0,
+      LyricsTiming.matched => 1,
+      LyricsTiming.unverified => 2,
+    };
+    timed.sort((a, b) {
+      final byTiming = rank(a).compareTo(rank(b));
+      return byTiming != 0 ? byTiming : b.score.compareTo(a.score);
+    });
+    return _buildResult(timed);
+  }
+
+  /// Chuyển mốc lời sang thời gian của bản đang phát và bỏ các câu nằm ngoài bài.
+  static List<LyricLine> _retime(
+    List<LyricLine> lines,
+    WaveformAlignment alignment,
+    Duration duration,
+  ) {
+    final out = <LyricLine>[];
+    for (final line in lines) {
+      final time = alignment.toPlaying(line.timestamp);
+      if (time >= duration) break;
+      if (time < Duration.zero) {
+        // Bản đang phát cắt mất đoạn đầu: chỉ giữ câu đang hát dở lúc bắt đầu.
+        out.clear();
+      }
+      out.add(
+        LyricLine(
+          timestamp: time < Duration.zero ? Duration.zero : time,
+          text: line.text,
+        ),
+      );
+    }
+    return out;
   }
 
   bool _passesLanguageGuard(
@@ -308,7 +433,9 @@ class LyricsService {
     return LyricsCandidate(
       trackName: trackName,
       artistName: artistName,
-      duration: durNum is num ? Duration(seconds: durNum.round()) : null,
+      duration: durNum is num
+          ? Duration(milliseconds: (durNum * 1000).round())
+          : null,
       source: 'LRCLIB',
       synced: synced,
       plain: plain,
@@ -358,7 +485,9 @@ class LyricsService {
             id: '$id',
             name: name,
             artist: artist,
-            dur: durSec != null ? Duration(seconds: durSec.round()) : null,
+            dur: durationMs is num
+                ? Duration(milliseconds: durationMs.round())
+                : null,
             score: score,
           ));
         }
@@ -639,7 +768,6 @@ class LyricsService {
 
   SongLyrics? _buildResult(List<LyricsCandidate> candidates) {
     if (candidates.isEmpty) return null;
-    candidates.sort((a, b) => b.score.compareTo(a.score));
     final top5 = candidates.take(5).toList();
     final primary = top5.first;
     return SongLyrics(
@@ -649,6 +777,7 @@ class LyricsService {
       duration: primary.duration,
       matchedTitle: primary.trackName,
       matchedArtist: primary.artistName,
+      timing: primary.timing,
       candidates: top5,
     );
   }
@@ -675,7 +804,8 @@ class LyricsService {
       final response = await _dio.getUri<Object?>(
         url,
         options: Options(
-          receiveTimeout: const Duration(seconds: 4),
+          // LRCLIB thường chậm nhưng là nguồn có nhiều bản thời lượng nhất.
+          receiveTimeout: Duration(seconds: isLrclib ? 8 : 4),
           followRedirects: false,
           headers: {
             if (isLrclib)
